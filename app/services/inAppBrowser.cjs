@@ -5,6 +5,7 @@ const { createShields, upgradeConnection } = require('./adBlocker.cjs');
 const { createBrowserSettings } = require('./browserSettings.cjs');
 const { createBrowserLibrary } = require('./browserLibrary.cjs');
 const { discoverPageMedia, validateMediaResults } = require('./browserMediaDetection.cjs');
+const { createMediaSniffer } = require('./mediaSniffer.cjs');
 
 const TOOLBAR_HEIGHT = 70;
 const TABBAR_HEIGHT = 34;
@@ -103,6 +104,13 @@ function readerExtract() {
   return { title, url: location.href, paragraphs };
 }
 
+function popupDisposition(value, tabCount, maxTabs = MAX_TABS) {
+  const target = webUrl(value);
+  if (!target) return { action: 'deny', target: null, reason: 'invalid-url' };
+  if (tabCount >= maxTabs) return { action: 'deny', target: null, reason: 'tab-limit' };
+  return { action: 'open-in-tab', target, reason: null };
+}
+
 function webUrl(value) {
   if (typeof value !== 'string' || value.length > 8192) return null;
   const address = value.trim();
@@ -125,6 +133,7 @@ function createInAppBrowser({ app, BrowserWindow, WebContentsView, ipcMain, sess
   let showingDownloads = false;
   let choosingFolder = false;
   let shields;
+  let mediaSniffer;
   let settings;
   let library;
   let activeView;
@@ -229,6 +238,8 @@ function createInAppBrowser({ app, BrowserWindow, WebContentsView, ipcMain, sess
     const { page, view } = tab;
     const navigated = (_event, url) => {
       if (!/^https?:\/\//i.test(url)) return;
+      // A new document means the previous page's sniffed media list is stale.
+      mediaSniffer?.forget(page.getWebContentsId?.() ?? page.webContentsId);
       tab.address = url;
       tab.title = page.getTitle?.() || tab.title;
       if (tab.id === activeId) { address = url; notice = ''; }
@@ -279,6 +290,17 @@ function createInAppBrowser({ app, BrowserWindow, WebContentsView, ipcMain, sess
       };
       publish();
     });
+    page.setWindowOpenHandler(({ url }) => {
+      const disposition = popupDisposition(url, tabs.length);
+      if (disposition.reason === 'tab-limit') {
+        if (tab.id === activeId) { notice = `Up to ${MAX_TABS} tabs can be open.`; publish(); }
+        return { action: 'deny' };
+      }
+      if (disposition.action !== 'open-in-tab') return { action: 'deny' };
+      // Popup windows stay inside the app; createTab activates the new tab.
+      createTab(disposition.target);
+      return { action: 'deny' };
+    });
   }
 
   function createTab(url, options = {}) {
@@ -301,6 +323,7 @@ function createInAppBrowser({ app, BrowserWindow, WebContentsView, ipcMain, sess
     if (options.session) {
       applyPrivacyHeaders(browserSession);
       shields?.attach(browserSession);
+      mediaSniffer?.attach(browserSession);
     }
     tabs.push(tab);
     browser.contentView.addChildView(view);
@@ -343,6 +366,7 @@ function createInAppBrowser({ app, BrowserWindow, WebContentsView, ipcMain, sess
     const [tab] = tabs.splice(index, 1);
     browser.contentView.removeChildView(tab.view);
     browser.removeListener('resize', tab.resize);
+    mediaSniffer?.forget(tab.page.getWebContentsId?.() ?? tab.page.webContentsId);
     if (!tab.page.isDestroyed()) tab.page.close();
     if (activeId === id) {
       const next = tabs[Math.max(0, index - 1)] ?? tabs[0];
@@ -693,15 +717,18 @@ ${body}
         const collected = await owner.executeJavaScriptInIsolatedWorld(1002, [{ code: `(${discoverPageMedia.toString()})()` }]);
         const anchors = await owner.executeJavaScriptInIsolatedWorld(1003, [{ code: `(${videoLinks.toString()})()` }]);
         if (page !== owner || owner.isDestroyed() || owner.getURL() !== url) throw new Error('The page changed. Try finding videos again.');
-        return validateMediaResults([...collected, ...anchors]);
+        // Network-sniffed sources cover what the page fetched over the wire
+        // (manifests, XHR'd video) even when its resource-timing buffer rolled.
+        const sniffed = mediaSniffer?.sources(owner.getWebContentsId?.() ?? owner.webContentsId) ?? [];
+        return validateMediaResults([...sniffed, ...collected, ...anchors]);
       }
-      case 'startDownloads':
+      case 'startDownloads': {
+        const lines = typeof value === 'string' && value.length <= 200_000 ? value.split(/\r?\n/).map(line => line.trim()).filter(Boolean) : [];
+        const urls = lines.map(line => /^https?:\/\//i.test(line) ? webUrl(line) : null);
+        if (!urls.length || urls.length > 100 || urls.includes(null)) {
+          throw new Error('Paste up to 100 direct HTTP or HTTPS links, one per line.');
+        }
         if (!choosingFolder && !downloads.state().running && !downloads.state().paused) {
-          const lines = typeof value === 'string' && value.length <= 200_000 ? value.split(/\r?\n/).map(line => line.trim()).filter(Boolean) : [];
-          const urls = lines.map(line => /^https?:\/\//i.test(line) ? webUrl(line) : null);
-          if (!urls.length || urls.length > 100 || urls.includes(null)) {
-            throw new Error('Paste up to 100 direct HTTP or HTTPS links, one per line.');
-          }
           const owner = browser;
           choosingFolder = true;
           try {
@@ -714,6 +741,7 @@ ${body}
           } finally { choosingFolder = false; }
         }
         return;
+      }
       case 'resumeDownloads': return downloads.resume();
       case 'cancelDownloads': return downloads.cancel();
       case 'pauseEntry': return downloads.pauseEntry(String(value));
@@ -803,6 +831,9 @@ ${body}
     // load, otherwise the initial request goes out unprotected.
     applyPrivacyHeaders(browserSession);
     applyShields();
+    // No publish on record: HLS playback fetches hundreds of segments and each
+    // would spam a state push. The list is read on demand by findVideos.
+    mediaSniffer = createMediaSniffer({ session: browserSession });
     downloads = createDownloadQueue({
       fetchFile: (url, signal) => browserSession.fetch(url, { credentials: 'include', signal }),
       publish,
@@ -883,4 +914,4 @@ ${body}
   return { open, _internals: { createTab, closeTab, activateTab, settingsFor, zoomFor, looksLikeSearch, findInPage } };
 }
 
-module.exports = { createInAppBrowser, browserUserAgent, looksLikeSearch };
+module.exports = { createInAppBrowser, browserUserAgent, looksLikeSearch, popupDisposition };

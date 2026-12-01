@@ -21,10 +21,10 @@ Wallet/crypto and VPN are deliberately out of scope.
 | --- | --- |
 | Shields | Three levels (`strict`, `standard`, `off`), per-site overrides, categories for ads, trackers, fingerprinting and scripts, live counters, reset |
 | Privacy | Third-party cookie signalling (`Sec-GPC`), Do Not Track, permissions denied for every origin, per-tab private partitions, clear-on-exit |
-| Browsing | Tabs (12 max), private tabs, duplicate, close others, home, address-or-search input, search-engine choice, HTTPS upgrade |
+| Browsing | Tabs (12 max), private tabs, duplicate, close others, home, address-or-search input, search-engine choice, HTTPS upgrade; page-opened HTTP(S) tabs are captured in-app and activated automatically |
 | Reading | Zoom (25–500 %, remembered per site), find in page, reader mode |
 | Library | History (2000 entries, de-duplicated per URL), bookmarks (500) |
-| Downloads | Unchanged: link/video discovery, queue, pause/resume, verification-aware resume |
+| Downloads | Link/video discovery (DOM, meta tags, JSON-LD, inline player scripts, resource timing, plus a per-session network sniffer), queue, pause/resume, verification-aware resume |
 
 ## Storage
 

@@ -31,6 +31,25 @@ test('finds element sources, publisher metadata, JSON-LD, and loaded media reque
   } finally { delete global.document; delete global.performance; }
 });
 
+test('finds absolute media URLs in inline player scripts', () => {
+  const inlineScript = {
+    textContent: `var cfg = { source: "https://cdn.example/hls/index.m3u8?token=abc", poster: 'https://site.example/p.jpg' };`
+  };
+  global.document = {
+    baseURI: 'https://site.example/watch',
+    querySelectorAll: selector => selector === 'script:not([src])' ? [inlineScript] : []
+  };
+  global.performance = { getEntriesByType: () => [] };
+  try {
+    const results = discoverPageMedia();
+    const manifest = results.find(item => item.url.includes('index.m3u8'));
+    assert.ok(manifest, 'expected the inline m3u8 to be discovered');
+    assert.equal(manifest.kind, 'manifest');
+    assert.equal(manifest.label, 'Inline player config [HLS manifest]');
+    assert.equal(results.some(item => item.url.includes('p.jpg')), false, 'images are not media');
+  } finally { delete global.document; delete global.performance; }
+});
+
 test('rejects non-web, credential-bearing, overlong, and duplicate results', () => {
   const valid = validateMediaResults([
     { url: 'file:///C:/secret.mp4' },

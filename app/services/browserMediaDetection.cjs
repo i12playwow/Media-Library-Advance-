@@ -60,6 +60,16 @@ function discoverPageMedia() {
     try { visitJsonLd(JSON.parse(script.textContent)); } catch { /* ignore malformed publisher metadata */ }
   }
 
+  // Inline player configs: pages that hand a manifest or direct file to their
+  // player via JS (window.source = "…m3u8") never put the URL in the DOM. Scan
+  // the page's own inline scripts for absolute media URLs as a fallback.
+  const inline = /https?:\/\/[^"'\s\\<>]{10,2000}\.(?:m3u8|mpd|mp4|m4v|mkv|webm|flv|ts|mp3|m4a)(?:\?[^"'\s\\<>]{0,600})?/gi;
+  for (const script of document.querySelectorAll('script:not([src])')) {
+    const text = script.textContent || '';
+    if (text.length > 500_000) continue;
+    for (const match of text.matchAll(inline)) add(match[0], 'Inline player config');
+  }
+
   // Resource timing catches media and manifests fetched after the initial DOM was built.
   for (const entry of performance.getEntriesByType('resource').slice(-2000)) {
     if (MEDIA_EXTENSION.test(entry.name)) add(entry.name, 'Page media request');
