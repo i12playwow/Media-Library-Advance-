@@ -1,7 +1,13 @@
 import { BrowsePageMemory } from "./components/BrowsePageMemory";
+import { PageSlot } from "./components/PageSlot";
+import { BrowsePanel, type BrowseView } from "./components/BrowsePanel";
+import { BrowseDock, readDensity, writeDensity, type BrowseDensity } from "./components/BrowseDock";
+import { MovieDetailOverlay } from "./components/MovieDetailOverlay";
+import { useMovieActressIndex } from "./hooks/useMovieActressIndex";
 import React, {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState
@@ -12,7 +18,11 @@ import type {
   LibraryMode,
   MovieLabelField,
   MovieRecord,
+  TitleLanguage,
+  UiLanguage,
 } from "../../shared/contracts";
+import { t } from "../../shared/uiStrings";
+import { UiPreferencesContext } from "./hooks/useUiPreferences";
 import { AppSidebar } from "./components/AppSidebar";
 import { AppTopBar } from "./components/AppTopBar";
 import { ActressesPage } from "./components/ActressesPage";
@@ -46,16 +56,20 @@ import {
   buildOrganizationPreview,
   getRejectedStatusLabel,
 } from "./utils";
+import { SORT_LABELS } from "../../shared/librarySort";
 
 const pages: { id: AppPage; label: string }[] = [
   { id: "home", label: "Home" },
   { id: "library", label: "Library" },
-  { id: "search", label: "Sub-Gen" },
-  { id: "generation", label: "Generation Center" },
-  { id: "actresses", label: "Actresses" },
+  { id: "generation", label: "Subtitles" },
   { id: "player", label: "▶ Player" },
   { id: "settings", label: "Settings" }
 ];
+
+/** Sidebar entries that are views of the same Browse panel. */
+const BROWSE_PAGES: AppPage[] = ["library", "actresses"];
+
+const SORT_OPTIONS = Object.entries(SORT_LABELS).map(([value, label]) => ({ value, label }));
 
 const PAGE_SIZE = 200;
 
@@ -68,12 +82,19 @@ export function App() {
   const [activePage, setActivePage] = useState<AppPage>("home");
   const [statusMessage, setStatusMessage] = useState("Preparing local library...");
   const [processingQueue, setProcessingQueue] = useState<import("../../shared/contracts").MediaProcessingQueueState>({ jobs: [], running: false });
+  const completedProcessingJobsRef = useRef<Set<string>>(new Set());
   useEffect(() => {
     if (!desktopApi?.processingGetState) return;
-    void desktopApi.processingGetState().then(setProcessingQueue).catch(() => undefined);
-    return desktopApi.onProcessingChanged((next) => {
+    void desktopApi.processingGetState().then((next) => {
+      completedProcessingJobsRef.current = new Set(next.jobs.filter(job => job.status === "completed").map(job => job.id));
       setProcessingQueue(next);
-      if (next.jobs.some(job => job.status === "completed")) refreshMoviesRef.current();
+    }).catch(() => undefined);
+    return desktopApi.onProcessingChanged((next) => {
+      const completed = new Set(next.jobs.filter(job => job.status === "completed").map(job => job.id));
+      const hasNewCompletion = [...completed].some(id => !completedProcessingJobsRef.current.has(id));
+      completedProcessingJobsRef.current = completed;
+      setProcessingQueue(next);
+      if (hasNewCompletion) refreshMoviesRef.current();
     });
   }, [desktopApi]);
   const openBrowser = useCallback(() => {
@@ -103,6 +124,7 @@ export function App() {
   const [isRefreshingActressPhotos, setIsRefreshingActressPhotos] = useState(false);
   const [actressRegions, setActressRegions] = useState<Record<string, string>>({});
   const [selectedActressRegionDraft, setSelectedActressRegionDraft] = useState("");
+
 
   // ── Custom hooks ──────────────────────────────────────────────────────────
   const settings = useSettings({
@@ -168,18 +190,56 @@ export function App() {
   });
 
   const [selectedActressPhotos, setSelectedActressPhotos] = useState<string[]>([]);
+  const [removingNoPosterNonAv, setRemovingNoPosterNonAv] = useState(false);
+
+  // ── Browse shell (Library ⇄ Actresses) ────────────────────────────────────
+  // The sidebar has two entries but one panel: both map onto `activePage`, and
+  // `browseView` says which of the two is showing. Deriving it from activePage
+  // keeps deep links, shortcuts and the player's return path working without a
+  // second source of truth.
+  const [lastBrowseView, setLastBrowseView] = useState<BrowseView>("library");
+  const browseView: BrowseView =
+    activePage === "actresses" ? "actresses" : activePage === "library" ? "library" : lastBrowseView;
+  useEffect(() => {
+    if (activePage === "library" || activePage === "actresses") setLastBrowseView(activePage);
+  }, [activePage]);
+  const [density, setDensityState] = useState<BrowseDensity>(readDensity);
+  const setDensity = useCallback((value: BrowseDensity) => {
+    setDensityState(value);
+    writeDensity(value);
+  }, []);
+  const [groupCopies, setGroupCopies] = useState(true);
+  // Directory filters live here because the dock is shared by both views.
+  const [actressQuery, setActressQuery] = useState("");
+  const [actressRegionFilter, setActressRegionFilter] = useState("all");
+  const [actressOrder, setActressOrder] = useState("count");
+  const [detailMovieId, setDetailMovieId] = useState<string | null>(null);
+  const movieActressIndex = useMovieActressIndex(actressDirectory);
+  const navigateBrowse = useCallback((view: BrowseView) => setActivePage(view), []);
+  const openActressProfile = useCallback((name: string) => {
+    setSelectedActress(name);
+    setActivePage("actresses");
+  }, []);
+  const detailMovie = useMemo(() => {
+    if (!detailMovieId) return null;
+    return (
+      movies.find((movie) => movie.id === detailMovieId) ??
+      allMoviesPool.find((movie) => movie.id === detailMovieId) ??
+      null
+    );
+  }, [detailMovieId, movies, allMoviesPool]);
 
   // Wire scan refresh to the live refreshMovies from useLibrary
   refreshMoviesRef.current = () => void refreshMovies();
 
   useEffect(() => {
-    if (!desktopApi || activePage !== "actresses" || isScanning) return;
+    if (!desktopApi || (activePage !== "actresses" && activePage !== "player") || isScanning) return;
     let active = true;
     void desktopApi.listAllMovies().then(records => {
       if (active) setAllMoviesPool(records);
     }).catch(() => {});
     return () => { active = false; };
-  }, [desktopApi, activePage, appState?.gentleUnlocked, isScanning, setAllMoviesPool]);
+  }, [desktopApi, activePage, appState?.gentleUnlocked, isScanning]);
 
   const player = usePlayer({
     desktopApi,
@@ -317,7 +377,9 @@ export function App() {
   }
 
   async function removeNoPosterNonAvMovies(): Promise<void> {
-    if (!desktopApi) return;
+    if (!desktopApi || removingNoPosterNonAv) return;
+    setRemovingNoPosterNonAv(true);
+    setStatusMessage("Finding non-AV entries without posters…");
     try {
       const result = await desktopApi.removeNoPosterNonAvMovies();
       if (result.cancelled) return;
@@ -329,6 +391,7 @@ export function App() {
       await refreshMovies(deferredSearch);
       setAllMoviesPool(await desktopApi.listAllMovies());
     } catch (error) { setStatusMessage(error instanceof Error ? error.message : "Could not run the cleanup."); }
+    finally { setRemovingNoPosterNonAv(false); }
   }
 
   const organizationPreview = useMemo(
@@ -371,6 +434,8 @@ export function App() {
     handleMoveOne,
     selectAllMode,
     handleBatchMove,
+    moveIds,
+    moveIdsToFolder,
     selectMissingPosterTitles,
     handlePickLibraryFolder,
   } = useLibraryActions({
@@ -473,6 +538,7 @@ export function App() {
       const nextState = await desktopApi.getAppState();
       setAppState(nextState);
       initFromAppState(nextState);
+      // useLibrary re-fetches the movie list when gentleUnlocked changes.
       setActivePage("library");
     });
   }, [desktopApi, initFromAppState]);
@@ -522,6 +588,61 @@ export function App() {
     setShowPinPrompt,
   });
 
+  // Shared scroll container for the main panels; remembers the offset per view.
+  // A "view" is a page plus its drill-down state: the actress directory and an
+  // actress profile share the Actresses page but are separate scroll contexts,
+  // so returning to a profile lands where the user left it.
+  // Declared above the loading-shell early returns so hook order never changes
+  // between the booting render and the ready render.
+  const contentRef = useRef<HTMLElement | null>(null);
+  const scrollMemoryRef = useRef<Record<string, number>>({});
+  // Set while a page restores its saved offset. Clicking a tile focuses its
+  // button and the browser scrolls it into view, which would otherwise be
+  // recorded as the user's new position — losing the spot they left.
+  const scrollRestoringRef = useRef(false);
+  const releaseTimerRef = useRef(0);
+  const activeView = `${activePage}/${activePage === "actresses" ? selectedActress ?? "" : ""}`;
+  const previousViewRef = useRef(activeView);
+  useLayoutEffect(() => {
+    const el = contentRef.current;
+    if (!el) return;
+    const leaving = previousViewRef.current;
+    if (leaving !== activeView) {
+      if (!scrollRestoringRef.current) scrollMemoryRef.current[leaving] = el.scrollTop;
+      previousViewRef.current = activeView;
+    }
+    const target = scrollMemoryRef.current[activeView] ?? 0;
+    if (el.scrollTop !== target) {
+      scrollRestoringRef.current = true;
+      el.scrollTop = target;
+      // Focus, reveal and paint all land inside this task's frame; releasing
+      // on a timer (not rAF) survives the browser's own auto-scroll.
+      window.clearTimeout(releaseTimerRef.current);
+      releaseTimerRef.current = window.setTimeout(() => {
+        scrollRestoringRef.current = false;
+      }, 120);
+    }
+  }, [activeView]);
+  useEffect(() => {
+    const el = contentRef.current;
+    if (!el) return;
+    let frame = 0;
+    const onScroll = () => {
+      if (scrollRestoringRef.current) return;
+      if (frame) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        scrollMemoryRef.current[previousViewRef.current] = el.scrollTop;
+      });
+    };
+    el.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      el.removeEventListener("scroll", onScroll);
+      if (frame) cancelAnimationFrame(frame);
+      window.clearTimeout(releaseTimerRef.current);
+    };
+  }, [activeView]);
+
   // Gentle state arrives over the gentle:unlockResult push channel (see
   // onGentleUnlockResult); main never emitted a second gentle:toggled
   // signal, so that dead subscription is gone.
@@ -568,6 +689,30 @@ export function App() {
     void loadMovieIntoPlayer(movie);
     setPlayerPopupOpen(true);
   }
+
+  // Language preferences: saved immediately, the returned shell state drives
+  // every surface through UiPreferencesContext.
+  function handleSetTitleLanguage(language: TitleLanguage): void {
+    void desktopApi.setTitleLanguage(language).then((next) => setAppState(next));
+  }
+
+  function handleSetUiLanguage(language: UiLanguage): void {
+    void desktopApi.setUiLanguage(language).then((next) => setAppState(next));
+  }
+
+  const uiPreferences = useMemo(() => ({
+    titleLanguage: appState.titleLanguage,
+    uiLanguage: appState.uiLanguage,
+    setTitleLanguage: handleSetTitleLanguage,
+    setUiLanguage: handleSetUiLanguage
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }), [appState.titleLanguage, appState.uiLanguage]);
+
+  // Sidebar page names follow the interface language.
+  const localizedPages = pages.map((page) => ({
+    ...page,
+    label: t(`nav.${page.id}`, appState.uiLanguage)
+  }));
 
   // The player element is mounted exactly once — either as the full page
   // (activePage === "player") or inside the floating popup below. Rendering
@@ -651,13 +796,14 @@ export function App() {
   );
 
   return (
+    <UiPreferencesContext.Provider value={uiPreferences}>
     <div className="app-shell">
       <AppSidebar
         collapsed={sidebarCollapsed}
         onToggleCollapse={() => setSidebarCollapsed((v) => !v)}
         width={sidebarWidth}
         onResizeStart={handleSidebarDragStart}
-        pages={pages}
+        pages={localizedPages}
         activePage={activePage}
         onNavigate={(page) => {
           if (page === 'player' && !detachedPlayer) { void desktopApi.openPlayerWindow(); return; }
@@ -666,6 +812,9 @@ export function App() {
         }}
         movies={movies}
         onOpenBrowser={desktopApi.openBrowser ? openBrowser : undefined}
+        isScanning={isScanning}
+        onOpenScanOptions={openScanOptions}
+        onCancelScan={() => void desktopApi?.cancelScan()}
         gentleUnlocked={appState?.gentleUnlocked ?? false}
         totalMovies={movieTotalCount}
         normalCount={movieModeCounts.normal}
@@ -673,14 +822,11 @@ export function App() {
         statusMessage={statusMessage}
       />
 
-      <main className="content">
+      <main className="content" ref={contentRef}>
         <AppTopBar
           searchInput={searchInput}
           onSearchChange={setSearchInput}
           isScanning={isScanning}
-          onOpenScanOptions={openScanOptions}
-          onCancelScan={() => void desktopApi?.cancelScan()}
-          onOpenBrowser={desktopApi.openBrowser ? openBrowser : undefined}
           gentleUnlocked={appState?.gentleUnlocked ?? false}
           displayName={appState?.displayName}
           version={appState?.version}
@@ -691,58 +837,184 @@ export function App() {
           getRejectedStatusLabel={getRejectedStatusLabel}
         />
 
-        {activePage === "home" && (
+        <PageSlot active={activePage === "home"} name="home">
           <HomePage
             movies={movies}
             appState={appState}
             lastScanSummary={lastScanSummary}
             processingQueue={processingQueue}
           />
-        )}
+        </PageSlot>
 
-        <BrowsePageMemory active={activePage === "library"}>
-          <LibraryPage
-            movies={movies}
-            sortedMovies={sortedMovies}
-            movieTotalCount={movieTotalCount}
-            sortMode={sortMode}
-            setSortMode={setSortMode}
-            gridColumns={gridColumns}
-            changeGridColumns={changeGridColumns}
-            selectedMovieId={selectedMovieId}
-            selectedIdSet={selectedIdSet}
-            isScanning={isScanning}
-            gridRef={gridRef as React.RefObject<HTMLDivElement>}
-            handleGridMouseDown={handleGridMouseDown}
-            handleTileClick={handleTileClick}
-            toggleSelected={toggleSelected}
-            setContextMenu={setContextMenu}
-            openScanOptions={openScanOptions}
-            selectAllMode={selectAllMode}
-            gentleUnlocked={appState?.gentleUnlocked ?? false}
-            selectMissingPosterTitles={selectMissingPosterTitles}
-            handleRefreshSelectedPosters={handleRefreshSelectedPosters}
-            handleBatchMove={handleBatchMove}
-            onRemoveMovies={removeMovies}
-            onRemoveNoPosterNonAv={removeNoPosterNonAvMovies}
-            loadMoreMovies={loadMoreMovies}
-            PAGE_SIZE={PAGE_SIZE}
-            onPlayMovie={handlePlayMovieFromLibrary}
-            movieLabelFields={appState.movieLabelFields}
-          />
-        </BrowsePageMemory>
+        <BrowsePanel
+          active={BROWSE_PAGES.includes(activePage)}
+          actressCount={actressDirectory.length}
+          actressesView={
+            <ActressesPage
+              actressDirectory={actressDirectory}
+              actressGridCols={actressGridCols}
+              actressIndex={movieActressIndex}
+              actressModeFilter={actressModeFilter}
+              allMoviesPool={allMoviesPool}
+              gentleUnlocked={appState?.gentleUnlocked ?? false}
+              isRefreshingActressPhotos={isRefreshingActressPhotos}
+              movieLabelFields={appState.movieLabelFields}
+              movies={movies}
+              onAddActressPhoto={async (name) => {
+                if (!desktopApi) return;
+                const updated = await desktopApi.actressSetPhoto(name);
+                setActressPhotos(updated);
+                if (selectedActress === name) {
+                  const photos = await desktopApi.actressListPhotos(name);
+                  setSelectedActressPhotos(photos);
+                }
+              }}
+              onAssignMovies={async (name, ids) => {
+                if (!desktopApi) throw new Error("Desktop connection is unavailable.");
+                const result = await desktopApi.linkActressMovies(name, ids);
+                setAllMoviesPool(await desktopApi.listAllMovies());
+                await refreshMovies(deferredSearch);
+                if (!result.updated.length) throw new Error(result.failed[0]?.error || "No movies were linked.");
+                setSelectedActress(result.name);
+                setStatusMessage("Linked " + result.updated.length + " movie(s) to " + result.name + ".");
+                if (result.failed.length) throw new Error(result.failed.length + " movie(s) could not be linked: " + result.failed[0].error);
+              }}
+              onOpenDetails={setDetailMovieId}
+              onPlayMovie={(movie) => { void loadMovieIntoPlayer(movie); setPlayerPopupOpen(true); }}
+              onRefreshActressPhotos={handleRefreshActressPhotos}
+              onRemoveActressPhoto={async (name, photoUrl) => {
+                if (!desktopApi) return;
+                const updated = await desktopApi.actressRemovePhoto(name, photoUrl);
+                setActressPhotos(updated);
+                if (selectedActress === name) {
+                  const photos = await desktopApi.actressListPhotos(name);
+                  setSelectedActressPhotos(photos);
+                }
+              }}
+              onRescanMetadata={desktopApi.rescanActressMetadata ? async () => {
+                const result = await desktopApi.rescanActressMetadata!();
+                setAllMoviesPool(await desktopApi.listAllMovies());
+                await refreshMovies();
+                return result;
+              } : undefined}
+              onSaveActressRegion={async (name, region) => {
+                if (!desktopApi) return;
+                const updated = await desktopApi.actressSetRegion(name, region);
+                setActressRegions(updated);
+                if (selectedActress === name) {
+                  setSelectedActressRegionDraft(updated[name] ?? region);
+                }
+              }}
+              onSetPrimaryActressPhoto={async (name, photoUrl) => {
+                if (!desktopApi) return;
+                const updated = await desktopApi.actressSetPrimaryPhoto(name, photoUrl);
+                setActressPhotos(updated);
+                if (selectedActress === name) {
+                  const photos = await desktopApi.actressListPhotos(name);
+                  setSelectedActressPhotos(photos);
+                }
+              }}
+              order={actressOrder}
+              query={actressQuery}
+              region={actressRegionFilter}
+              selectedActress={selectedActress}
+              selectedActressPhotos={selectedActressPhotos}
+              selectedActressRegion={selectedActressRegionDraft}
+              selectedMovieId={selectedMovieId}
+              setActressContextMenu={setActressContextMenu}
+              setActressModeFilter={setActressModeFilter}
+              setActressSortMode={setActressSortMode}
+              setActivePage={setActivePage}
+              setIsRefreshingActressPhotos={setIsRefreshingActressPhotos}
+              setQuery={setActressQuery}
+              setRegion={setActressRegionFilter}
+              setSelectedActress={setSelectedActress}
+              setSelectedActressRegion={setSelectedActressRegionDraft}
+              setSelectedMovieId={setSelectedMovieId}
+              setContextMenu={setContextMenu}
+              actressPhotos={actressPhotos}
+              setActressPhotos={setActressPhotos}
+            />
+          }
+          dock={
+            <BrowseDock
+              filter={{
+                actressFilters: browseView === "actresses" ? {
+                  gentleUnlocked: appState?.gentleUnlocked ?? false,
+                  modeFilter: actressModeFilter,
+                  order: actressOrder,
+                  profileCount: actressDirectory.length,
+                  query: actressQuery,
+                  region: actressRegionFilter,
+                  regions: [...new Set(actressDirectory.map((entry) => entry.region || "Unknown"))].sort(),
+                  setModeFilter: setActressModeFilter,
+                  setOrder: setActressOrder,
+                  setQuery: setActressQuery,
+                  setRegion: setActressRegionFilter,
+                } : undefined,
+                changeGridColumns,
+                density,
+                gridColumns,
+                groupCopies,
+                matchCount: movieTotalCount,
+                setDensity,
+                setGroupCopies,
+                setSortMode: setSortMode as (value: never) => void,
+                shownCount: movies.length,
+                sortMode,
+                sortOptions: SORT_OPTIONS,
+                view: browseView,
+              }}
+              view={browseView}
+            />
+          }
+          libraryCount={movieTotalCount}
+          libraryView={
+            <LibraryPage
+              actressIndex={movieActressIndex}
+              density={density}
+              gentleUnlocked={appState?.gentleUnlocked ?? false}
+              gridColumns={gridColumns}
+              gridRef={gridRef as React.RefObject<HTMLDivElement>}
+              groupCopies={groupCopies}
+              handleBatchMove={handleBatchMove}
+              handleGridMouseDown={handleGridMouseDown}
+              handleTileClick={handleTileClick}
+              isScanning={isScanning}
+              loadMoreMovies={loadMoreMovies}
+              movieLabelFields={appState.movieLabelFields}
+              movies={movies}
+              movieTotalCount={movieTotalCount}
+              onMoveIds={moveIds}
+              onMoveIdsToFolder={moveIdsToFolder}
+              onOpenActress={openActressProfile}
+              onOpenDetails={setDetailMovieId}
+              onPlayMovie={handlePlayMovieFromLibrary}
+              onRemoveMovies={removeMovies}
+              PAGE_SIZE={PAGE_SIZE}
+              selectedIdSet={selectedIdSet}
+              selectedMovieId={selectedMovieId}
+              setContextMenu={setContextMenu}
+              sortedMovies={sortedMovies}
+              toggleSelected={toggleSelected}
+            />
+          }
+          onViewChange={navigateBrowse}
+          view={browseView}
+        />
 
-        {activePage === "search" && (
+        <PageSlot active={activePage === "search"} name="search">
           <SearchPage
             gentleUnlocked={appState?.gentleUnlocked ?? false}
             movies={movies}
             setSelectedMovieId={setSelectedMovieId}
             setActivePage={setActivePage}
             onSubtitleGenerated={() => refreshMovies()}
+            active={activePage === "search"}
           />
-        )}
+        </PageSlot>
 
-        {activePage === "generation" && (
+        <PageSlot active={activePage === "generation"} name="generation">
           <GenerationCenter
             gentleUnlocked={appState?.gentleUnlocked ?? false}
             movies={movies}
@@ -751,94 +1023,29 @@ export function App() {
             setActivePage={(page) => setActivePage(page)}
             onSubtitleGenerated={() => refreshMovies()}
           />
-        )}
+        </PageSlot>
 
-        <BrowsePageMemory active={activePage === "actresses"}>
-          <ActressesPage
-            actressDirectory={actressDirectory}
-            selectedActress={selectedActress}
-            setSelectedActress={setSelectedActress}
-            actressGridCols={actressGridCols}
-            changeActressGridCols={changeActressGridCols}
-            actressModeFilter={actressModeFilter}
-            setActressModeFilter={setActressModeFilter}
-            gentleUnlocked={appState?.gentleUnlocked ?? false}
-            actressSortMode={actressSortMode}
-            setActressSortMode={setActressSortMode}
-            isRefreshingActressPhotos={isRefreshingActressPhotos}
-            setIsRefreshingActressPhotos={setIsRefreshingActressPhotos}
-            actressPhotos={actressPhotos}
-            setActressPhotos={setActressPhotos}
-            allMoviesPool={allMoviesPool}
-            movies={movies}
-            selectedMovieId={selectedMovieId}
-            setSelectedMovieId={setSelectedMovieId}
-            setActivePage={setActivePage}
-            setContextMenu={setContextMenu}
-          setActressContextMenu={setActressContextMenu}
-          movieLabelFields={appState.movieLabelFields}
-          selectedActressPhotos={selectedActressPhotos}
-          selectedActressRegion={selectedActressRegionDraft}
-          setSelectedActressRegion={setSelectedActressRegionDraft}
-          onPlayMovie={(movie) => { void loadMovieIntoPlayer(movie); setPlayerPopupOpen(true); }}
-          onRescanMetadata={desktopApi.rescanActressMetadata ? async () => {
-            const result = await desktopApi.rescanActressMetadata!();
-            setAllMoviesPool(await desktopApi.listAllMovies());
-            await refreshMovies();
-            return result;
-          } : undefined}
-          onAssignMovies={async (name, ids) => {
-            if (!desktopApi) throw new Error("Desktop connection is unavailable.");
-            const result = await desktopApi.linkActressMovies(name, ids);
-            setAllMoviesPool(await desktopApi.listAllMovies());
-            await refreshMovies(deferredSearch);
-            if (!result.updated.length) throw new Error(result.failed[0]?.error || "No movies were linked.");
-            setSelectedActress(result.name);
-            setStatusMessage("Linked " + result.updated.length + " movie(s) to " + result.name + ".");
-            if (result.failed.length) throw new Error(result.failed.length + " movie(s) could not be linked: " + result.failed[0].error);
-          }}
-          onAddActressPhoto={async (name) => {
-            if (!desktopApi) return;
-            const updated = await desktopApi.actressSetPhoto(name);
-            setActressPhotos(updated);
-            if (selectedActress === name) {
-              const photos = await desktopApi.actressListPhotos(name);
-              setSelectedActressPhotos(photos);
-            }
-          }}
-          onRemoveActressPhoto={async (name, photoUrl) => {
-            if (!desktopApi) return;
-            const updated = await desktopApi.actressRemovePhoto(name, photoUrl);
-            setActressPhotos(updated);
-            if (selectedActress === name) {
-              const photos = await desktopApi.actressListPhotos(name);
-              setSelectedActressPhotos(photos);
-            }
-          }}
-          onSetPrimaryActressPhoto={async (name, photoUrl) => {
-            if (!desktopApi) return;
-            const updated = await desktopApi.actressSetPrimaryPhoto(name, photoUrl);
-            setActressPhotos(updated);
-            if (selectedActress === name) {
-              const photos = await desktopApi.actressListPhotos(name);
-              setSelectedActressPhotos(photos);
-            }
-          }}
-          onSaveActressRegion={async (name, region) => {
-            if (!desktopApi) return;
-            const updated = await desktopApi.actressSetRegion(name, region);
-            setActressRegions(updated);
-            if (selectedActress === name) {
-              setSelectedActressRegionDraft(updated[name] ?? region);
-            }
-          }}
-          onRefreshActressPhotos={handleRefreshActressPhotos}
+        <MovieDetailOverlay
+          actressIndex={movieActressIndex}
+          gentleUnlocked={appState?.gentleUnlocked ?? false}
+          isScanning={isScanning}
+          labelFields={appState.movieLabelFields}
+          movie={detailMovie}
+          onClose={() => setDetailMovieId(null)}
+          onOpenActress={openActressProfile}
+          onOpenInPlayer={(movie) => { void loadMovieIntoPlayer(movie); setPlayerPopupOpen(true); }}
+          onPlay={(movie) => { void loadMovieIntoPlayer(movie); setPlayerPopupOpen(true); }}
+          onRegeneratePoster={(movieId) => void handleRefreshSelectedPosters([movieId])}
+          onRemove={(movieId, action) => void removeMovies([movieId], action)}
+          onMoveToMode={(movieId, mode) => void moveIds([movieId], mode)}
+          onSaveTitles={(movieId, titles) =>
+            desktopApi.setMovieTitles(movieId, titles).then(() => refreshMoviesRef.current())
+          }
         />
-      </BrowsePageMemory>
 
         {activePage === "player" && playerPageElement}
 
-        {activePage === "settings" && (
+        <PageSlot active={activePage === "settings"} name="settings">
           <SettingsPage
             appState={appState}
             metadataDraft={metadataDraft}
@@ -871,7 +1078,7 @@ export function App() {
             onRunSubtitleScan={handleRunSubtitleScan}
             onPickLibraryFolder={handlePickLibraryFolder}
           />
-        )}
+        </PageSlot>
       </main>
 
       {activePage !== "player" && playerPopupOpen && playerMovieId && (
@@ -928,6 +1135,8 @@ export function App() {
             setContextMenu(null);
           }}
           onOpenExternal={() => { void desktopApi?.openFile(contextMenu.movie.sourcePath); setContextMenu(null); }}
+          onOpenWithEmby={() => { void desktopApi?.openWithPlayer("emby", contextMenu.movie.sourcePath); setContextMenu(null); }}
+          onOpenWithKodi={() => { void desktopApi?.openWithPlayer("kodi", contextMenu.movie.sourcePath); setContextMenu(null); }}
           onShowInFolder={() => { void desktopApi?.showInFolder(contextMenu.movie.sourcePath); setContextMenu(null); }}
           onRefreshPoster={() => { void handleRefreshSelectedPosters([contextMenu.movie.id]); setContextMenu(null); }}
           onMove={() => {
@@ -1036,5 +1245,6 @@ export function App() {
         />
       )}
     </div>
+    </UiPreferencesContext.Provider>
   );
 }

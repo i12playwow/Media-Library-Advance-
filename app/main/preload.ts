@@ -18,19 +18,37 @@ import type {
   ScanProgress,
   ScanSummary,
   SubtitleModelAvailability,
+  SubgenRuntimeStatus,
   SubtitleModelDownloadProgress,
   SubtitleModelDownloadResult,
   SubtitleGenerationOptions,
   SubtitleGenerationPreview,
   SubtitleGenerationResult,
+  SubtitleTranslationLanguage,
+  SubtitleTranslationOptions,
+  SubtitleTranslationSettings,
+  SubtitleTranslationSettingsInput,
+  SubtitleTranslationResult,
+  SubtitleTranslationModelStatus,
+  SubtitleTranslationModelDownloadResult,
+  SubtitleTranslationModelDownloadProgress,
+  SubtitleTranslationProgress,
   SubtitleScanResult,
   MediaProcessingQueueState,
   MediaJobEnqueueResult,
-  SubtitleQueueOptions
+  SubtitleQueueOptions,
+  TitleLanguage,
+  UiLanguage
 } from "../shared/contracts";
 
 let libraryViewMode: "all" | "normal" | "gentle"=new URLSearchParams(window.location.search).has('playerWindow')?'all':'normal';
 const api = {
+  deviceShare: {
+    state: () => ipcRenderer.invoke("device-share:state"),
+    start: () => ipcRenderer.invoke("device-share:start"),
+    stop: () => ipcRenderer.invoke("device-share:stop"),
+    copy: (url: string) => ipcRenderer.invoke("device-share:copy", url)
+  },
  getLibraryViewMode: () => libraryViewMode,
  setLibraryViewMode: (mode: "normal" | "gentle") => {if(mode!=="normal"&&mode!=="gentle")throw Error('Choose Normal or Gentle');libraryViewMode=mode;},
 openPlayerWindow: (id?: string | null): Promise<{ok:boolean}> => ipcRenderer.invoke("player:openWindow", id),
@@ -50,6 +68,14 @@ openPlayerWindow: (id?: string | null): Promise<{ok:boolean}> => ipcRenderer.inv
     ipcRenderer.invoke("settings:getThemeMode"),
   setThemeMode: (themeMode: "dark" | "light"): Promise<AppShellState> =>
     ipcRenderer.invoke("settings:setThemeMode", themeMode),
+  getTitleLanguage: (): Promise<TitleLanguage> =>
+    ipcRenderer.invoke("settings:getTitleLanguage"),
+  setTitleLanguage: (language: TitleLanguage): Promise<AppShellState> =>
+    ipcRenderer.invoke("settings:setTitleLanguage", language),
+  getUiLanguage: (): Promise<UiLanguage> =>
+    ipcRenderer.invoke("settings:getUiLanguage"),
+  setUiLanguage: (language: UiLanguage): Promise<AppShellState> =>
+    ipcRenderer.invoke("settings:setUiLanguage", language),
   setDisplayName: (name: string): Promise<AppShellState> =>
     ipcRenderer.invoke("settings:setDisplayName", name),
   setMovieLabelMode: (mode: "display-name" | "title" | "filename"): Promise<AppShellState> =>
@@ -71,6 +97,8 @@ openPlayerWindow: (id?: string | null): Promise<{ok:boolean}> => ipcRenderer.inv
     ipcRenderer.invoke("settings:pickLibraryFolder"),
   openFile: (filePath: string): Promise<void> =>
     ipcRenderer.invoke("shell:openFile", filePath),
+  openWithPlayer: (playerId: "emby" | "kodi", filePath: string): Promise<{ ok: boolean; error?: string }> =>
+    ipcRenderer.invoke("shell:openWithPlayer", playerId, filePath),
   showInFolder: (filePath: string): Promise<void> =>
     ipcRenderer.invoke("shell:showInFolder", filePath),
   pickScanFolder: (options: ScanAutomationOptions): Promise<ScanSummary> =>
@@ -95,12 +123,18 @@ openPlayerWindow: (id?: string | null): Promise<{ok:boolean}> => ipcRenderer.inv
     ipcRenderer.invoke("library:addRoot", mode),
   renameMovieFile: (id: string, action: "rename" | "move" | "javdatabase"): Promise<{ changed: boolean; fileName?: string }> =>
     ipcRenderer.invoke("movies:renameFile", id, action),
+  autoRenameFromJavDatabase: (ids: string[]): Promise<{ results: Array<{ id: string; status: "renamed" | "unchanged" | "skipped" | "failed"; fileName?: string; message?: string }> }> =>
+    ipcRenderer.invoke("movies:autoRenameJav", ids),
   setMovieDisplayName: (id: string, displayName: string): Promise<boolean> =>
     ipcRenderer.invoke("movies:setDisplayName", id, displayName),
+  setMovieTitles: (id: string, titles: { titleEn?: string | null; titleZh?: string | null }): Promise<boolean> =>
+    ipcRenderer.invoke("movies:setTitles", id, titles),
   moveMovie: (movieId: string, mode: LibraryMode): Promise<LibraryMoveResult> =>
     ipcRenderer.invoke("movies:moveMode", movieId, mode),
   moveMovies: (movieIds: string[], mode: LibraryMode): Promise<LibraryMoveResult> =>
     ipcRenderer.invoke("movies:batchMoveMode", movieIds, mode),
+  moveMoviesToFolder: (movieIds: string[]): Promise<LibraryMoveResult & { targetFolder: string }> =>
+    ipcRenderer.invoke("movies:moveToFolder", movieIds),
   unlockGentle: (pin: string): Promise<{ ok: boolean; message: string }> =>
     ipcRenderer.invoke("auth:unlockGentle", pin),
   toggleGentle: (): Promise<AppShellState> =>
@@ -193,6 +227,8 @@ openPlayerWindow: (id?: string | null): Promise<{ok:boolean}> => ipcRenderer.inv
     ipcRenderer.invoke("movies:addFiles"),
   generateSubtitleForMovie: (movieId: string, options: SubtitleGenerationOptions): Promise<SubtitleGenerationResult> =>
     ipcRenderer.invoke("subtitle:generateForMovie", movieId, options),
+  getSubgenRuntimeStatus: (): Promise<SubgenRuntimeStatus> =>
+    ipcRenderer.invoke("subtitle:getRuntimeStatus"),
   getSubtitleModelAvailability: (model: SubtitleGenerationOptions["model"]): Promise<SubtitleModelAvailability> =>
     ipcRenderer.invoke("subtitle:getModelAvailability", model),
   downloadSubtitleModel: (model: SubtitleGenerationOptions["model"]): Promise<SubtitleModelDownloadResult> =>
@@ -208,6 +244,34 @@ openPlayerWindow: (id?: string | null): Promise<{ok:boolean}> => ipcRenderer.inv
   },
   previewSubtitleOutput: (movieId: string, options: SubtitleGenerationOptions): Promise<SubtitleGenerationPreview> =>
     ipcRenderer.invoke("subtitle:previewOutput", movieId, options),
+  getSubtitleTranslationSettings: (): Promise<SubtitleTranslationSettings> =>
+    ipcRenderer.invoke("subtitle:getTranslationSettings"),
+  saveSubtitleTranslationSettings: (settings: SubtitleTranslationSettingsInput): Promise<SubtitleTranslationSettings> =>
+    ipcRenderer.invoke("subtitle:saveTranslationSettings", settings),
+  getSubtitleTranslationStatus: (): Promise<SubtitleTranslationModelStatus> =>
+    ipcRenderer.invoke("subtitle:getTranslationStatus"),
+  downloadSubtitleTranslationModel: (): Promise<SubtitleTranslationModelDownloadResult> =>
+    ipcRenderer.invoke("subtitle:downloadTranslationModel"),
+  translateSubtitlesForMovie: (movieId: string, options: SubtitleTranslationOptions): Promise<SubtitleTranslationResult> =>
+    ipcRenderer.invoke("subtitle:translateForMovie", movieId, options),
+  onSubtitleTranslationModelDownloadProgress: (handler: (progress: SubtitleTranslationModelDownloadProgress) => void): (() => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, progress: SubtitleTranslationModelDownloadProgress) => {
+      handler(progress);
+    };
+    ipcRenderer.on("subtitle:translationModelDownloadProgress", listener);
+    return () => {
+      ipcRenderer.removeListener("subtitle:translationModelDownloadProgress", listener);
+    };
+  },
+  onSubtitleTranslationProgress: (handler: (progress: SubtitleTranslationProgress) => void): (() => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, progress: SubtitleTranslationProgress) => {
+      handler(progress);
+    };
+    ipcRenderer.on("subtitle:translationProgress", listener);
+    return () => {
+      ipcRenderer.removeListener("subtitle:translationProgress", listener);
+    };
+  },
   processingGetState: (): Promise<MediaProcessingQueueState> => ipcRenderer.invoke("processing:getState"),
   processingEnqueueMovie: (movieId: string): Promise<MediaProcessingQueueState> => ipcRenderer.invoke("processing:enqueueMovie", movieId),
   processingEnqueueSubtitle: (movieId: string, settings: SubtitleQueueOptions): Promise<MediaJobEnqueueResult> =>
@@ -224,5 +288,6 @@ openPlayerWindow: (id?: string | null): Promise<{ok:boolean}> => ipcRenderer.inv
 };
 
 contextBridge.exposeInMainWorld("desktopApi", api);
+contextBridge.exposeInMainWorld("deviceShare", api.deviceShare);
 
 export type DesktopApi = typeof api;

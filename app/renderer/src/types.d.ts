@@ -12,6 +12,8 @@ import type {
   OrganizationSettings,
   MovieLabelMode,
   MovieLabelField,
+  TitleLanguage,
+  UiLanguage,
   PlaybackCheckpoint,
   PlayerSettings,
   PosterBackfillSummary,
@@ -19,11 +21,21 @@ import type {
   ScanProgress,
   ScanSummary,
   SubtitleModelAvailability,
+  SubgenRuntimeStatus,
   SubtitleModelDownloadProgress,
   SubtitleModelDownloadResult,
   SubtitleGenerationOptions,
   SubtitleGenerationPreview,
   SubtitleGenerationResult,
+  SubtitleTranslationLanguage,
+  SubtitleTranslationOptions,
+  SubtitleTranslationSettings,
+  SubtitleTranslationSettingsInput,
+  SubtitleTranslationResult,
+  SubtitleTranslationModelStatus,
+  SubtitleTranslationModelDownloadResult,
+  SubtitleTranslationModelDownloadProgress,
+  SubtitleTranslationProgress,
   SubtitleScanResult,
   MediaProcessingQueueState,
   MediaJobEnqueueResult,
@@ -32,13 +44,23 @@ import type {
 
 declare global {
   interface Window {
-    desktopApi: {
+      deviceShare: {
+        state: () => Promise<{ enabled: boolean; port: number | null; urls: string[] }>;
+        start: () => Promise<{ enabled: boolean; port: number | null; urls: string[] }>;
+        stop: () => Promise<{ enabled: boolean; port: number | null; urls: string[] }>;
+        copy: (url: string) => Promise<void>;
+      };
+      desktopApi: {
       getGentleShortcut: () => Promise<string>;
       setGentleShortcut: (shortcut: string) => Promise<boolean>;
       toggleGentleMode: () => Promise<AppShellState>;
       verifyGentlePin: (pin: string) => Promise<{ ok: boolean; message: string }>;
       getThemeMode: () => Promise<"dark" | "light">;
       setThemeMode: (themeMode: "dark" | "light") => Promise<AppShellState>;
+      getTitleLanguage: () => Promise<TitleLanguage>;
+      setTitleLanguage: (language: TitleLanguage) => Promise<AppShellState>;
+      getUiLanguage: () => Promise<UiLanguage>;
+      setUiLanguage: (language: UiLanguage) => Promise<AppShellState>;
       setDisplayName: (name: string) => Promise<AppShellState>;
       setMovieLabelMode: (mode: MovieLabelMode) => Promise<AppShellState>;
       setMovieLabelFields: (fields: readonly MovieLabelField[]) => Promise<AppShellState>;
@@ -50,6 +72,7 @@ declare global {
       saveOrganizationSettings: (settings: OrganizationSettings) => Promise<AppShellState>;
       pickLibraryFolder: () => Promise<string | null>;
       openFile: (filePath: string) => Promise<void>;
+      openWithPlayer: (playerId: "emby" | "kodi", filePath: string) => Promise<{ ok: boolean; error?: string }>;
       showInFolder: (filePath: string) => Promise<void>;
       pickScanFolder: (options: ScanAutomationOptions) => Promise<ScanSummary>;
       getLibraryViewMode: () => "all" | "normal" | "gentle";
@@ -77,9 +100,12 @@ declare global {
       cancelScan: () => Promise<void>;
       addLibraryRoot: (mode: LibraryMode) => Promise<AppShellState>;
       renameMovieFile: (id: string, action: "rename" | "move" | "javdatabase") => Promise<{ changed: boolean; fileName?: string }>;
+      autoRenameFromJavDatabase: (ids: string[]) => Promise<{ results: Array<{ id: string; status: "renamed" | "unchanged" | "skipped" | "failed"; fileName?: string; message?: string }> }>;
       setMovieDisplayName: (id: string, displayName: string) => Promise<boolean>;
+      setMovieTitles: (id: string, titles: { titleEn?: string | null; titleZh?: string | null }) => Promise<boolean>;
       moveMovie: (movieId: string, mode: LibraryMode) => Promise<LibraryMoveResult>;
       moveMovies: (movieIds: string[], mode: LibraryMode) => Promise<LibraryMoveResult>;
+      moveMoviesToFolder: (movieIds: string[]) => Promise<LibraryMoveResult & { targetFolder: string }>;
       unlockGentle: (pin: string) => Promise<{ ok: boolean; message: string }>;
       toggleGentle: () => Promise<AppShellState>;
       getActressPhotos: () => Promise<Record<string, string>>;
@@ -114,10 +140,18 @@ declare global {
       scanSubtitleDirs: () => Promise<SubtitleScanResult>;
       addVideoFiles: () => Promise<{ added: number; skipped: number }>;
       generateSubtitleForMovie: (movieId: string, options: SubtitleGenerationOptions) => Promise<SubtitleGenerationResult>;
+      getSubgenRuntimeStatus: () => Promise<SubgenRuntimeStatus>;
       getSubtitleModelAvailability: (model: SubtitleGenerationOptions["model"]) => Promise<SubtitleModelAvailability>;
       downloadSubtitleModel: (model: SubtitleGenerationOptions["model"]) => Promise<SubtitleModelDownloadResult>;
       onSubtitleModelDownloadProgress: (handler: (progress: SubtitleModelDownloadProgress) => void) => () => void;
       previewSubtitleOutput: (movieId: string, options: SubtitleGenerationOptions) => Promise<SubtitleGenerationPreview>;
+      getSubtitleTranslationSettings: () => Promise<SubtitleTranslationSettings>;
+      saveSubtitleTranslationSettings: (settings: SubtitleTranslationSettingsInput) => Promise<SubtitleTranslationSettings>;
+      getSubtitleTranslationStatus: () => Promise<SubtitleTranslationModelStatus>;
+      downloadSubtitleTranslationModel: () => Promise<SubtitleTranslationModelDownloadResult>;
+      translateSubtitlesForMovie: (movieId: string, options: SubtitleTranslationOptions) => Promise<SubtitleTranslationResult>;
+      onSubtitleTranslationModelDownloadProgress: (handler: (progress: SubtitleTranslationModelDownloadProgress) => void) => () => void;
+      onSubtitleTranslationProgress: (handler: (progress: SubtitleTranslationProgress) => void) => () => void;
       processingGetState: () => Promise<MediaProcessingQueueState>;
       processingEnqueueMovie: (movieId: string) => Promise<MediaProcessingQueueState>;
       processingEnqueueSubtitle: (movieId: string, settings: SubtitleQueueOptions) => Promise<MediaJobEnqueueResult>;

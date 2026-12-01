@@ -131,7 +131,6 @@ code {
 }
 
 .sidebar-resize-handle.hidden {
-  pointer-events: none;
   opacity: 0;
   width: 0;
 }
@@ -170,14 +169,12 @@ code {
   flex-direction: column;
   justify-content: space-between;
   opacity: 1;
-  transition: opacity 200ms ease;
   min-width: 280px;
   overflow-y: auto;
 }
 
 .sidebar.collapsed .sidebar-inner {
   opacity: 0;
-  pointer-events: none;
 }
 
 .sidebar h1,
@@ -210,6 +207,42 @@ code {
   display: grid;
   gap: 0.7rem;
   margin-top: 2rem;
+}
+
+.sidebar-scan {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.sidebar-scan-row {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex: 1;
+  min-width: 0;
+}
+
+.sidebar-scan-icon {
+  color: var(--secondary);
+  font-size: 1rem;
+  line-height: 1;
+}
+
+.sidebar-scan-row .filter-select {
+  flex: 1;
+  min-width: 0;
+}
+
+.sidebar-scan-stop {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: rgba(255, 99, 99, 0.16);
+  color: var(--text);
+  cursor: pointer;
 }
 
 .nav-link,
@@ -316,6 +349,38 @@ code {
   align-content: start;
 }
 
+/* Library and Actresses share the browse shell. Give that page the window
+   width instead of the padded card the other pages use. */
+.content:has(.browse-page) {
+  padding: 2.4rem 0.7rem 0.7rem;
+  gap: 0.6rem;
+}
+
+/* Panels stay mounted after their first visit (PageSlot) so switching is
+   instant. Hidden slots are display:none, so the browser skips their layout
+   and paint; `content-visibility` keeps a just-revealed long grid from
+   reheating every tile at once. */
+.page-slot[data-active="true"] {
+  display: contents;
+}
+
+.page-slot[data-active="true"] .movie-grid {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 800px;
+}
+
+/* Panel-scroll stability. Clicking a tile changes what is painted (active
+   outline, poster decode) and Chrome runs its "reveal the focused element"
+   scroll afterwards, which can move the panel by a few dozen pixels. The
+   panels now stay mounted (PageSlot), so that drift is visible the next time
+   you return. A tile is already on screen when it is clicked, so the reveal
+   is never wanted. */
+.movie-tile .tile-body,
+.movie-tile .tile-play,
+.actress-card {
+  scroll-margin: 0;
+}
+
 .topbar {
   display: flex;
   align-items: center;
@@ -334,10 +399,55 @@ code {
   -webkit-app-region: drag;
 }
 
+.topbar-compact {
+  justify-content: flex-end;
+  padding: 0.25rem 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  backdrop-filter: none;
+}
+
 .topbar input,
 .topbar button,
 .topbar a {
   -webkit-app-region: no-drag;
+}
+
+.topbar-search {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.topbar-search .search-input {
+  width: 180px;
+  padding: 0.4rem 0.65rem;
+  font-size: 0.82rem;
+}
+
+.topbar-icon-button {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text);
+  font-size: 1rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.topbar-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.2rem 0.45rem;
+  font-size: 0.72rem;
+  letter-spacing: 0;
+  text-transform: none;
 }
 
 .topbar-actions,
@@ -572,7 +682,6 @@ code {
   height: 360px;
   border-radius: 50%;
   background: radial-gradient(circle, rgba(255, 122, 61, 0.16), transparent 68%);
-  pointer-events: none;
 }
 
 .home-hero-copy {
@@ -870,7 +979,6 @@ code {
   font-size: 0.62rem;
   font-weight: 700;
   letter-spacing: 0.06em;
-  pointer-events: none;
 }
 
 :root[data-theme="light"] .poster-source-badge {
@@ -884,7 +992,6 @@ code {
   margin-left: 0.45rem;
   vertical-align: middle;
   font-size: 0.58rem;
-  pointer-events: auto;
 }
 
 :root[data-theme="light"] .subtitle-watermark {
@@ -1738,7 +1845,6 @@ code {
 
 .selection-box {
   position: fixed;
-  pointer-events: none;
   border: 1px solid rgba(108, 198, 187, 0.65);
   background: rgba(108, 198, 187, 0.1);
   border-radius: 6px;
@@ -2355,7 +2461,6 @@ code {
   border-radius: 10px;
   overflow: hidden;
   box-shadow: 0 12px 40px rgba(0,0,0,0.7);
-  pointer-events: none;
   background: #111;
 }
 .player-poster-preview img {
@@ -2416,34 +2521,33 @@ code {
   flex-direction: column;
   overflow: hidden;
   position: relative;
-  padding: 1rem;
-  gap: 0.85rem;
+  padding: 0;
+  gap: 0;
 }
 
+/* Frameless video area: no border, no rounded corners, no padding — the
+   video goes edge-to-edge and the letterbox bars blend into the black
+   background, so a new video never appears to resize the player. */
 .player-video-wrap {
   flex: 1;
-  min-height: 52vh;
-  background:
-    radial-gradient(circle at top, rgba(255, 122, 61, 0.14), transparent 32%),
-    #000;
+  min-height: 0;
+  background: #000;
   display: flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
   overflow: hidden;
   position: relative;
-  border: 1px solid var(--line);
-  border-radius: 24px;
 }
 
 .player-video {
   width: 100%;
   height: 100%;
-  object-fit: contain;
+  object-fit: cover;
 }
 
 :root[data-theme="light"] .player-video {
-  background: #111;
+  background: #000;
 }
 
 .player-video::cue {
@@ -3518,7 +3622,7 @@ kbd {
 
 .actress-flow .actresses-detail-panel>.panel-header{align-items:flex-start;flex-wrap:wrap}.actress-flow .actress-detail-hero{display:grid;grid-template-columns:90px minmax(150px,1fr);gap:16px;flex:1;min-width:min(100%,340px)}.actress-flow .actress-detail-hero>button{grid-column:1/-1;justify-self:start}.actress-flow .actress-detail-hero>.actress-avatar{width:90px;height:110px;border-radius:12px}.actress-flow .actress-detail-copy{overflow-wrap:anywhere}.actress-flow .actress-detail-copy h3{line-height:1.25}.actress-link-dialog .search-input,.actress-flow-toolbar .search-input{width:100%}.actress-flow .actress-gallery{flex-wrap:wrap}@media(max-width:600px){.actress-flow .actress-detail-hero{min-width:100%}.actress-flow-toolbar{grid-template-columns:1fr}.actress-flow .actress-link-selection{gap:10px}.actress-flow .actress-link-selection>span{width:100%}}
 
-.library-counts{margin:18px 0;padding:18px;border:1px solid var(--line);border-radius:14px;background:var(--panel)}.library-counts-heading{display:flex;align-items:baseline;justify-content:space-between;gap:14px;flex-wrap:wrap}.library-counts-heading h4{margin:0;font-size:17px}.library-counts-heading>span{font-size:12px;color:var(--muted)}.library-counts-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px;margin:16px 0}.library-count{display:flex;flex-direction:column;gap:5px;min-width:0}.library-count strong{font-size:25px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}.library-count>span{font-size:12px;color:var(--muted)}.library-counts-display{font-size:13px;margin:12px 0 6px}.library-counts-note{font-size:12px;color:var(--muted);margin:0;line-height:1.5}@media(max-width:1000px){.library-counts-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}@media(max-width:650px){.library-counts-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.library-counts{margin:4px 0 8px;padding:0;border:0;border-radius:0;background:transparent}.library-counts-heading{display:flex;align-items:baseline;justify-content:space-between;gap:14px;flex-wrap:wrap}.library-counts-heading h4{margin:0;font-size:17px}.library-counts-heading>span{font-size:12px;color:var(--muted)}.library-counts-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px;margin:16px 0}.library-count{display:flex;flex-direction:column;gap:5px;min-width:0}.library-count strong{font-size:25px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}.library-count>span{font-size:12px;color:var(--muted)}.library-counts-display{font-size:13px;margin:12px 0 6px}.library-counts-note{font-size:12px;color:var(--muted);margin:0;line-height:1.5}@media(max-width:1000px){.library-counts-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}@media(max-width:650px){.library-counts-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 
 .library-page .panel>.panel-header{display:block}.library-page .panel>.panel-header>.inline-actions{margin-top:14px}
 
@@ -3531,8 +3635,24 @@ kbd {
 
 .sidebar.collapsed{min-width:44px;max-width:44px}
 
-.detached-player .sidebar,.detached-player .sidebar-resize-handle,.detached-player .content>.topbar,.detached-player .panel-layout-reset{display:none!important}.detached-player .content{padding:12px;width:100%;max-width:none}.detached-player .player-page{margin:0;width:100%}.detached-player .app-shell{height:100vh}.frameless-player body,.frameless-player #root,.frameless-player .app-shell{background:transparent!important}.frameless-player .content{padding:0!important}.frameless-player .player-page{height:100vh!important;min-height:0!important;border:1px solid var(--line);border-radius:0;overflow:hidden}.player-window-bar{height:34px;min-height:34px;display:flex;align-items:center;justify-content:space-between;padding-left:12px;background:var(--panel);border-bottom:1px solid var(--line);-webkit-app-region:drag;user-select:none}.player-window-actions{height:100%;display:flex;-webkit-app-region:no-drag}.player-window-actions button{width:46px;border:0;border-radius:0;background:transparent;color:var(--text);font-size:17px;line-height:1}.player-window-actions button:hover{background:rgba(255,255,255,.1)}.player-window-actions .player-window-close:hover{background:#c42b1c;color:#fff}.player-page-frameless .player-body{min-height:0}
-.library-mode-switch{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}.library-mode-switch button{display:flex;align-items:center;gap:8px;padding:9px 13px;border:1px solid var(--line);border-radius:9px;background:var(--panel);color:var(--text);cursor:pointer}.library-mode-switch button[aria-pressed="true"]{border-color:var(--secondary);background:var(--secondary-soft)}.library-mode-switch button:disabled{opacity:.55;cursor:not-allowed}.library-mode-switch small{font-size:11px;color:var(--muted)}.library-mode-switch button:focus-visible{outline:2px solid var(--secondary);outline-offset:2px}
+.detached-player .sidebar,.detached-player .sidebar-resize-handle,.detached-player .content>.topbar,.detached-player .panel-layout-reset{display:none!important}.detached-player .content{padding:0;width:100%;max-width:none}.detached-player .player-page{margin:0;width:100%}.detached-player .app-shell{height:100vh}.frameless-player body,.frameless-player #root,.frameless-player .app-shell{background:#000!important}.frameless-player .content{padding:0!important}.frameless-player .player-page{height:100vh!important;min-height:0!important;border:0;border-radius:0;overflow:hidden;background:#000}.player-window-bar{position:absolute;top:0;left:0;right:0;z-index:30;height:34px;min-height:34px;display:flex;align-items:center;justify-content:flex-end;background:linear-gradient(to bottom,rgba(0,0,0,.55),transparent);-webkit-app-region:drag;user-select:none;opacity:0;transition:opacity .2s ease}.player-window-actions{height:100%;display:flex;-webkit-app-region:no-drag}.player-window-actions button{width:46px;border:0;border-radius:0;background:transparent;color:#fff;font-size:17px;line-height:1}.player-window-actions button:hover{background:rgba(255,255,255,.16)}.player-window-actions .player-window-close:hover{background:#c42b1c;color:#fff}.player-page-frameless{position:relative}.player-page-frameless .player-body{position:relative;flex:1;min-height:0}.player-page-frameless .player-video-wrap{min-height:0;position:absolute;inset:0}.player-page-frameless .player-topbar,.player-page-frameless .player-controls{position:absolute;left:0;right:0;z-index:25;opacity:0;pointer-events:none;transition:opacity .2s ease}.player-page-frameless .player-topbar{top:0;border:0;background:linear-gradient(to bottom,rgba(0,0,0,.6),transparent)}.player-page-frameless .player-controls{bottom:0;border:0;border-radius:0;background:linear-gradient(to top,rgba(0,0,0,.78),transparent);overflow:visible}.player-page-frameless:hover .player-window-bar,.player-page-frameless:hover .player-topbar,.player-page-frameless:hover .player-controls,.player-page-frameless:focus-within .player-window-bar,.player-page-frameless:focus-within .player-topbar,.player-page-frameless:focus-within .player-controls{opacity:1;pointer-events:auto}
+.library-mode-switch{display:flex;flex-wrap:wrap;gap:8px;margin:4px 0}.library-mode-switch button{display:flex;align-items:center;gap:8px;padding:6px 10px;border:0;border-radius:9px;background:transparent;color:var(--text);cursor:pointer}.library-mode-switch button[aria-pressed="true"]{border-color:var(--secondary);background:var(--secondary-soft)}.library-mode-switch button:disabled{opacity:.55;cursor:not-allowed}.library-mode-switch small{font-size:11px;color:var(--muted)}.library-mode-switch button:focus-visible{outline:2px solid var(--secondary);outline-offset:2px}
+
+/* ── Library drop panel (drag tiles onto actions) ──────────────────────── */
+.drop-panel{position:fixed;z-index:900;width:250px;background:var(--panel);border:1px solid var(--line);border-radius:12px;box-shadow:0 12px 32px rgba(0,0,0,.35);user-select:none}
+.drop-panel-header{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:9px 12px;border-bottom:1px solid var(--line);cursor:grab;touch-action:none}
+.drop-panel-header:active{cursor:grabbing}
+.drop-panel-title{font-size:.8rem;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.drop-panel-grip{color:var(--muted);font-size:.9rem}
+.drop-panel-zones{display:flex;flex-direction:column;gap:6px;padding:10px}
+.drop-zone{display:flex;flex-direction:column;gap:2px;padding:9px 11px;border:1px dashed var(--line);border-radius:9px;background:var(--panel);cursor:pointer;transition:border-color .12s ease,background .12s ease}
+.drop-zone strong{font-size:.8rem}
+.drop-zone small{font-size:11px;color:var(--muted)}
+.drop-zone:hover,.drop-zone.hovered{border-color:rgb(108,198,187);background:rgba(108,198,187,.12)}
+.drop-zone[aria-disabled="true"]{opacity:.5;cursor:not-allowed}
+.drop-zone.danger strong{color:var(--danger,#ff6b6b)}
+.drop-zone.danger:hover,.drop-zone.danger.hovered{border-color:var(--danger,#ff6b6b);background:rgba(255,107,107,.12)}
+.drop-panel-note{display:block;padding:0 10px 8px;color:var(--muted);font-size:11px}
 
 .ctx-menu { max-height: calc(100dvh - 16px); overflow-y: auto; }
 
@@ -3568,7 +3688,7 @@ kbd {
 .gen-mode-tabs button:disabled{opacity:.45;cursor:not-allowed}
 .gen-search{flex:1 1 220px;min-width:0;padding:.45rem .7rem;border:1px solid var(--line);border-radius:10px;background:var(--panel);color:var(--text);font:inherit;font-size:.82rem}
 .gen-toolbar select{padding:.45rem .6rem;border:1px solid var(--line);border-radius:10px;background:var(--panel);color:var(--text);font-size:.8rem}
-.gen-selection-line{display:flex;justify-content:space-between;gap:.5rem;font-size:.76rem;color:var(--muted)}
+.gen-selection-line{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:.5rem;font-size:.76rem;color:var(--muted)}
 .gen-title-list{display:grid;gap:.35rem;max-height:340px;overflow:auto;padding-right:.2rem}
 .gen-title-row{display:flex;gap:.6rem;align-items:center;padding:.5rem .6rem;border:1px solid var(--line);border-radius:10px;background:rgba(255,255,255,.02);cursor:pointer}
 .gen-title-row:hover{border-color:var(--secondary)}
@@ -3602,3 +3722,876 @@ kbd {
 .gen-summary-line{display:flex;flex-wrap:wrap;gap:.4rem}
 @media(max-width:1180px){.gen-layout{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:640px){.gen-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+/* ==========================================================================
+   Browse shell: Library ⇄ Actresses tabs, the Scan/Filter dock, compact icon
+   tiles, the actress badge strip, and the movie detail overlay.
+
+   The three first rules keep the original page wrappers behaving as grid
+   items even though they now sit inside `.browse-views` and `.browse-body`.
+   ========================================================================== */
+
+.browse-page {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  min-width: 0;
+}
+
+/* The browse bar sticks under the app top bar, matching the measured
+   --browse-sticky-top that browse-toolbar/desktop.js publishes. */
+.browse-bar {
+  position: sticky;
+  top: var(--browse-sticky-top, 0px);
+  z-index: 26;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.2rem 0;
+  background: var(--bg);
+  border-bottom: 0;
+}
+
+.browse-filter-menu {
+  position: relative;
+}
+
+.browse-filter-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.45rem 0.8rem;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.browse-filter-panel {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 40;
+  width: 280px;
+  max-height: min(70vh, 520px);
+  overflow: auto;
+  padding: 0.7rem;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--panel);
+  box-shadow: var(--shadow);
+}
+
+:root[data-theme="light"] .browse-bar {
+  background: #f7f4ee;
+}
+
+.browse-tabs {
+  display: inline-flex;
+  gap: 0.25rem;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.browse-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.5rem 0.9rem;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.browse-tab small {
+  font-size: 0.72rem;
+  font-weight: 500;
+  color: var(--muted);
+  padding: 0.05rem 0.35rem;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.07);
+}
+
+:root[data-theme="light"] .browse-tab small {
+  background: rgba(28, 32, 40, 0.07);
+}
+
+.browse-tab:hover {
+  color: var(--text);
+}
+
+.browse-tab.active {
+  background: var(--secondary-soft);
+  color: var(--text);
+  box-shadow: inset 0 0 0 1px rgba(108, 198, 187, 0.4);
+}
+
+.browse-tab-icon {
+  font-size: 0.95rem;
+  line-height: 1;
+}
+
+.browse-tab:focus-visible,
+.browse-dock-head:focus-visible,
+.browse-dock button:focus-visible,
+.actress-badge:focus-visible,
+.tile-expand:focus-visible {
+  outline: 2px solid var(--secondary);
+  outline-offset: 2px;
+}
+
+/* Panel + dock side by side; the view column must be allowed to shrink or
+   the grid's min-content width pushes the dock off screen. */
+.browse-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 220px;
+  gap: 0.75rem;
+  align-items: start;
+}
+
+.browse-views {
+  min-width: 0;
+}
+
+.browse-dock {
+  position: sticky;
+  top: calc(var(--browse-sticky-top, 0px) + 56px);
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  min-width: 0;
+}
+
+.browse-dock-section {
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--panel);
+  overflow: hidden;
+}
+
+.browse-dock-head {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  width: 100%;
+  padding: 0.65rem 0.8rem;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: left;
+}
+
+.browse-dock-head:hover {
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.browse-dock-icon {
+  color: var(--secondary);
+  font-size: 0.9rem;
+  line-height: 1;
+}
+
+.browse-dock-title {
+  flex: 1;
+  font-size: 0.86rem;
+  letter-spacing: 0.02em;
+}
+
+.browse-dock-chevron {
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.browse-dock-live {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--primary);
+  box-shadow: 0 0 0 0 rgba(255, 122, 61, 0.5);
+  animation: browse-dock-pulse 1.6s ease-out infinite;
+}
+
+@keyframes browse-dock-pulse {
+  0% { box-shadow: 0 0 0 0 rgba(255, 122, 61, 0.45); }
+  100% { box-shadow: 0 0 0 8px rgba(255, 122, 61, 0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .browse-dock-live { animation: none; }
+}
+
+.browse-dock-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  padding: 0 0.8rem 0.85rem;
+}
+
+.browse-dock-body .secondary-button,
+.browse-dock-body .ghost-button {
+  width: 100%;
+  justify-content: flex-start;
+}
+
+.browse-dock-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.browse-dock-label {
+  font-size: 0.7rem;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  color: var(--muted);
+}
+
+.browse-dock-field .filter-select,
+.browse-dock-field .search-input {
+  width: 100%;
+}
+
+.browse-dock-segment {
+  display: flex;
+  gap: 0.2rem;
+  padding: 0.2rem;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+}
+
+.browse-dock-segment button {
+  flex: 1;
+  padding: 0.38rem 0.4rem;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.76rem;
+  cursor: pointer;
+}
+
+.browse-dock-segment button[aria-pressed="true"] {
+  background: var(--secondary-soft);
+  color: var(--text);
+}
+
+.browse-dock-check {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-size: 0.8rem;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.browse-dock-count {
+  margin: 0;
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+
+.browse-dock-count strong {
+  color: var(--text);
+}
+
+.browse-dock-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  font-size: 0.76rem;
+  color: var(--muted);
+}
+
+.browse-dock-progress-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.5rem;
+  color: var(--text);
+}
+
+.browse-dock-bar {
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+
+.browse-dock-bar span {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--primary), var(--secondary));
+  transition: width 0.25s ease;
+}
+
+.browse-dock-current {
+  display: block;
+  font-size: 0.68rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+}
+
+.browse-dock-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  font-size: 0.76rem;
+  color: var(--muted);
+}
+
+.browse-dock-summary p {
+  margin: 0;
+}
+
+.browse-dock-hint {
+  margin: 0;
+  font-size: 0.76rem;
+  color: var(--muted);
+}
+
+.browse-dock-actress {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  padding-top: 0.6rem;
+  border-top: 1px dashed var(--line);
+}
+
+/* ---------- Icon density ---------- */
+
+.movie-grid-icons {
+  grid-template-columns: repeat(var(--cols, 4), minmax(0, 1fr));
+  gap: 0.45rem;
+  align-items: start;
+}
+
+/* The browse shell already has the tab bar and the dock. Drop the panel
+   chrome so the poster grid takes the width. */
+.browse-page .library-page .panel,
+.browse-page .actresses-page .panel {
+  padding: 0.15rem 0 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  border-radius: 0;
+}
+
+.movie-icon-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  min-width: 0;
+  /* The hover buttons are positioned against this article, which is taller
+     than the poster; the poster's own padding is what keeps them inside it. */
+  position: relative;
+}
+
+.movie-icon-poster {
+  position: relative;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  transition: transform 0.15s ease;
+}
+
+.movie-icon-poster .poster-image,
+.movie-icon-poster .poster-fallback {
+  background: transparent;
+}
+
+/* The generic `.movie-tile > .tile-body > .poster-visual` rule (0,3,1) sets
+   `position: absolute; inset: 0`, which takes the poster out of flow so the
+   wrapper collapses to 1px and the hover buttons float over the title text.
+   These selectors match that specificity and restore an in-flow poster box. */
+.movie-icon-tile .movie-icon-poster > .tile-body {
+  position: relative;
+  display: block;
+  width: 100%;
+  aspect-ratio: 2 / 3;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.movie-icon-tile .movie-icon-poster > .tile-body > .poster-visual {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  min-width: 0;
+  border-radius: 0;
+}
+
+.movie-icon-poster .poster-content {
+  display: none;
+}
+
+.movie-icon-tile:hover .movie-icon-poster,
+.movie-icon-tile.active .movie-icon-poster {
+  transform: translateY(-1px);
+}
+
+.movie-icon-tile.selected .movie-icon-poster {
+  box-shadow: 0 0 0 2px var(--primary);
+}
+
+.movie-icon-tile .tile-play,
+.movie-icon-tile .tile-expand {
+  position: absolute;
+  top: 6px;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: rgba(6, 9, 12, 0.72);
+  color: #fff;
+  font-size: 0.72rem;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.15s ease;
+  z-index: 2;
+}
+
+.movie-icon-tile .tile-play {
+  left: 6px;
+}
+
+.movie-icon-tile .tile-expand {
+  right: 6px;
+}
+
+.movie-icon-tile:hover .tile-play,
+.movie-icon-tile:hover .tile-expand,
+.movie-icon-tile .tile-expand:focus-visible,
+.movie-icon-tile .tile-play:focus-visible {
+  opacity: 1;
+}
+
+.mode-dot {
+  position: absolute;
+  bottom: 6px;
+  right: 6px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.55);
+}
+
+.mode-dot-normal { background: var(--secondary); }
+.mode-dot-gentle { background: var(--primary); }
+
+.movie-icon-label {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  padding: 0 2px;
+}
+
+.movie-icon-name {
+  font-size: 0.76rem;
+  font-weight: 600;
+  line-height: 1.25;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+.movie-icon-id {
+  font-size: 0.68rem;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---------- Actress badge strip ---------- */
+
+.actress-badge-row {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0 2px;
+  min-width: 0;
+}
+
+.actress-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.58rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  overflow: hidden;
+  cursor: pointer;
+  transition: border-color 0.12s ease, transform 0.12s ease;
+}
+
+.actress-badge-row-md .actress-badge {
+  width: 32px;
+  height: 32px;
+  font-size: 0.72rem;
+}
+
+.actress-badge img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.actress-badge:hover {
+  border-color: var(--secondary);
+  transform: translateY(-1px);
+}
+
+.actress-badge-overflow {
+  background: var(--secondary-soft);
+  color: var(--text);
+  border-color: rgba(108, 198, 187, 0.4);
+  letter-spacing: 0;
+}
+
+span.actress-badge {
+  cursor: default;
+}
+
+/* Cards density: the strip sits under the full card instead of inside it. */
+.movie-tile > .actress-badge-row {
+  padding: 0.35rem 0.45rem 0;
+  margin-top: -0.35rem;
+}
+
+/* ---------- Movie detail overlay ---------- */
+
+.movie-detail-backdrop {
+  z-index: 1150;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2rem 1.5rem;
+}
+
+.movie-detail-card {
+  width: min(940px, 100%);
+  max-height: min(88vh, 900px);
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+  padding: 1.35rem 1.5rem 1.15rem;
+  overflow: hidden;
+}
+
+.movie-detail-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.movie-detail-header h3 {
+  margin: 0.15rem 0 0;
+  font-size: 1.25rem;
+  letter-spacing: -0.02em;
+}
+
+.movie-detail-header .eyebrow {
+  margin: 0;
+}
+
+.movie-detail-body {
+  display: grid;
+  grid-template-columns: 260px minmax(0, 1fr);
+  gap: 1.4rem;
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 0.25rem;
+}
+
+.movie-detail-poster {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+
+.movie-detail-poster .poster-visual {
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  overflow: hidden;
+  aspect-ratio: 2 / 3;
+}
+
+.movie-detail-poster .mode-pill {
+  align-self: flex-start;
+}
+
+.movie-detail-warning {
+  font-size: 0.74rem;
+  color: var(--danger);
+}
+
+.movie-detail-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  min-width: 0;
+}
+
+.movie-detail-meta h4 {
+  margin: 0 0 0.35rem;
+  font-size: 0.78rem;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  color: var(--muted);
+}
+
+.movie-detail-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 0.55rem 0.9rem;
+  margin: 0;
+}
+
+.movie-detail-field {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.movie-detail-field dt {
+  font-size: 0.66rem;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  color: var(--muted);
+}
+
+.movie-detail-field dd {
+  margin: 0;
+  font-size: 0.84rem;
+  word-break: break-word;
+}
+
+.movie-detail-cast-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-top: 0.5rem;
+}
+
+.movie-detail-cast-item {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0;
+  padding: 0.35rem 0.6rem;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 0.8rem;
+  cursor: pointer;
+}
+
+.movie-detail-cast-item small {
+  font-size: 0.66rem;
+  color: var(--muted);
+}
+
+.movie-detail-cast-item:hover {
+  border-color: var(--secondary);
+}
+
+.movie-detail-subs ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.movie-detail-subs li {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.78rem;
+  min-width: 0;
+}
+
+.movie-detail-sub-lang {
+  flex: 0 0 auto;
+  padding: 0.05rem 0.35rem;
+  border-radius: 5px;
+  background: var(--secondary-soft);
+  color: var(--text);
+  font-size: 0.66rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.movie-detail-subs code,
+.movie-detail-path code {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: 0.74rem;
+}
+
+.movie-detail-path code {
+  display: block;
+  white-space: normal;
+  word-break: break-all;
+}
+
+.movie-detail-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  padding-top: 0.8rem;
+  border-top: 1px solid var(--line);
+}
+
+.movie-detail-remove {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-left: auto;
+}
+
+/* ---------- Library selection bar ---------- */
+
+.library-selection-bar {
+  position: sticky;
+  bottom: 0.5rem;
+  z-index: 20;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+  margin-top: 1rem;
+  padding: 0.6rem 0.8rem;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--panel);
+  backdrop-filter: blur(12px);
+  box-shadow: var(--shadow);
+}
+
+.library-selection-count {
+  font-size: 0.78rem;
+  font-weight: 600;
+  padding: 0.2rem 0.55rem;
+  border-radius: 999px;
+  background: var(--secondary-soft);
+}
+
+/* ---------- Narrow windows ---------- */
+
+@media (max-width: 1080px) {
+  .browse-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .browse-dock {
+    position: static;
+    flex-direction: row;
+    flex-wrap: wrap;
+  }
+  .browse-dock-section {
+    flex: 1 1 220px;
+  }
+  .movie-detail-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .movie-detail-poster {
+    max-width: 200px;
+  }
+}
+
+/* The Library and Actresses panels are no longer direct grid children of
+   `main.content` — they live inside the Browse shell — so the gap that used to
+   separate them from the top bar now belongs to the shell. */
+.browse-body > .browse-views > .page-slot[data-active="true"] > .page {
+  gap: 0;
+}
+
+.browse-body .page-slot[data-active="true"] {
+  display: contents;
+}
+
+/* Library and Actresses are two entries into one Browse panel, so the inactive
+   sibling reads as "same panel, other view" rather than as a separate page. */
+.nav-link.browse-sibling {
+  color: var(--muted);
+  font-size: 0.88em;
+  padding-top: 0.65rem;
+  padding-bottom: 0.65rem;
+}
+
+/* ── Bilingual title editor (movie detail overlay) ─────────────────────── */
+.movie-detail-titles {
+  margin-top: 1rem;
+}
+.movie-detail-titles h4 {
+  margin: 0 0 0.5rem;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  font-size: 0.72rem;
+  color: var(--muted);
+}
+.movie-detail-title-row {
+  display: grid;
+  grid-template-columns: 8rem 1fr;
+  align-items: center;
+  gap: 0.5rem;
+  margin-bottom: 0.4rem;
+}
+.movie-detail-title-row span {
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+.movie-detail-title-row input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 0.35rem 0.55rem;
+}
+.movie-detail-title-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  margin-top: 0.4rem;
+}

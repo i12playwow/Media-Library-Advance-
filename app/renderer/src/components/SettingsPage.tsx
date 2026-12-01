@@ -10,7 +10,12 @@ import type {
   SubtitleGenerationModel,
   SubtitleModelAvailability,
   SubtitleScanResult,
+  SubtitleTranslationProvider,
+  TitleLanguage,
+  UiLanguage,
 } from "../../../shared/contracts";
+import { t } from "../../../shared/uiStrings";
+import { useUiPreferences } from "../hooks/useUiPreferences";
 import {
   DEFAULT_MOVIE_LABEL_FIELDS,
   MOVIE_LABEL_FIELDS,
@@ -132,6 +137,10 @@ export function SettingsPage({
   const [movieLabelFieldsSaved, setMovieLabelFieldsSaved] = useState(false);
   const [subtitleModelStatuses, setSubtitleModelStatuses] = useState<SubtitleModelAvailability[]>([]);
   const [isRefreshingSubtitleModels, setIsRefreshingSubtitleModels] = useState(false);
+  const [translationProviderDraft, setTranslationProviderDraft] = useState<SubtitleTranslationProvider>("local");
+  const [googleApiKeyDraft, setGoogleApiKeyDraft] = useState("");
+  const [hasGoogleApiKey, setHasGoogleApiKey] = useState(false);
+  const [translationSettingsMessage, setTranslationSettingsMessage] = useState("");
 
   const refreshSubtitleModelStatuses = async () => {
     setIsRefreshingSubtitleModels(true);
@@ -157,6 +166,10 @@ export function SettingsPage({
   useEffect(() => {
     // Load current shortcut on mount
     void window.desktopApi.getGentleShortcut().then(setGentleShortcutDraft);
+    void window.desktopApi.getSubtitleTranslationSettings().then((settings) => {
+      setTranslationProviderDraft(settings.provider);
+      setHasGoogleApiKey(settings.hasGoogleApiKey);
+    });
     void refreshSubtitleModelStatuses();
   }, []);
 
@@ -626,6 +639,32 @@ export function SettingsPage({
         </div>
 
         <div className="panel">
+          <p className="eyebrow">Subtitle translation</p>
+          <h3>Translation provider</h3>
+          <p className="subtle">Google Cloud Translation requires an API key enabled for Cloud Translation. The key is encrypted with OS-backed secure storage and is never sent to the renderer after saving. Google may charge for usage.</p>
+          <div className="settings-form">
+            <label className="form-field">
+              <span>Default provider</span>
+              <select className="search-input" value={translationProviderDraft} onChange={(event) => setTranslationProviderDraft(event.target.value as SubtitleTranslationProvider)}>
+                <option value="local">Local M2M100 (offline, no key)</option>
+                <option value="google">Google Cloud Translation</option>
+              </select>
+            </label>
+            <label className="form-field">
+              <span>Google Cloud API key {hasGoogleApiKey ? "(saved)" : "(not configured)"}</span>
+              <input className="search-input" type="password" autoComplete="new-password" value={googleApiKeyDraft} onChange={(event) => setGoogleApiKeyDraft(event.target.value)} placeholder="Paste API key to replace or add" />
+            </label>
+            <div className="inline-actions">
+              <button className="ghost-button" type="button" disabled={!hasGoogleApiKey} onClick={async () => { const settings = await window.desktopApi.saveSubtitleTranslationSettings({ provider: translationProviderDraft, clearGoogleApiKey: true }); setHasGoogleApiKey(settings.hasGoogleApiKey); setTranslationSettingsMessage("Saved; API key removed."); }}>Remove saved Google API key</button>
+            </div>
+            <div className="inline-actions">
+              <button className="primary-button" type="button" onClick={async () => { try { const settings = await window.desktopApi.saveSubtitleTranslationSettings({ provider: translationProviderDraft, googleApiKey: googleApiKeyDraft }); setHasGoogleApiKey(settings.hasGoogleApiKey); setGoogleApiKeyDraft(""); setTranslationSettingsMessage("Translation settings saved."); } catch (error) { setTranslationSettingsMessage(error instanceof Error ? error.message : "Could not save translation settings."); } }}>Save translation settings</button>
+              <span className="subtle" role="status">{translationSettingsMessage}</span>
+            </div>
+          </div>
+        </div>
+
+        <div className="panel">
           <p className="eyebrow">Whisper models</p>
           <h3>Sub-Gen model cache</h3>
           <p className="subtle">
@@ -661,6 +700,20 @@ export function SettingsPage({
             )}
           </div>
         </div>
+
+        {/* ── Share ── */}
+        <div className="panel">
+          <p className="eyebrow">Devices</p>
+          <h3>Share this app</h3>
+          <p className="subtle">
+            Stream the Normal library to a phone or another computer on the same Wi-Fi.
+            Files stay in their original folders.
+          </p>
+          <div data-device-share-slot />
+        </div>
+
+        {/* ── Language ── */}
+        <LanguagePanel />
 
         {/* ── Appearance ── */}
         <div className="panel">
@@ -986,5 +1039,44 @@ export function SettingsPage({
 
       </div>
     </section>
+  );
+}
+
+/** Language preferences: interface language + which title language the
+ *  library shows. Both apply immediately through the shared preferences
+ *  context — no draft state, no separate save button. */
+function LanguagePanel() {
+  const { titleLanguage, uiLanguage, setTitleLanguage, setUiLanguage } = useUiPreferences();
+  const tr = (key: string) => t(key, uiLanguage);
+  return (
+    <div className="panel">
+      <p className="eyebrow">{tr("settings.language")}</p>
+      <h3>{tr("settings.language")}</h3>
+      <div className="settings-form">
+        <label className="form-field">
+          <span>{tr("settings.language")}</span>
+          <select
+            onChange={(event) => setUiLanguage(event.target.value as UiLanguage)}
+            value={uiLanguage}
+          >
+            <option value="en">{tr("settings.uiEnglish")}</option>
+            <option value="zh">{tr("settings.uiChinese")}</option>
+          </select>
+          <p className="subtle">{tr("settings.languageHint")}</p>
+        </label>
+        <label className="form-field">
+          <span>{tr("settings.titleLanguage")}</span>
+          <select
+            onChange={(event) => setTitleLanguage(event.target.value as TitleLanguage)}
+            value={titleLanguage}
+          >
+            <option value="original">{tr("settings.titleOriginal")}</option>
+            <option value="en">{tr("settings.titleEnglish")}</option>
+            <option value="zh">{tr("settings.titleChinese")}</option>
+          </select>
+          <p className="subtle">{tr("settings.titleLanguageHint")}</p>
+        </label>
+      </div>
+    </div>
   );
 }

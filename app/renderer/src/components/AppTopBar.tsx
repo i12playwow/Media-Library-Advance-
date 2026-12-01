@@ -1,4 +1,7 @@
-import type { LibraryMode, MediaProcessingQueueState, ScanProgress } from "../../../shared/contracts";
+import { useEffect, useRef, useState } from "react";
+import type { MediaProcessingQueueState, ScanProgress } from "../../../shared/contracts";
+import { t } from "../../../shared/uiStrings";
+import { useUiPreferences } from "../hooks/useUiPreferences";
 
 interface InvalidFileEntry {
   path: string;
@@ -10,9 +13,6 @@ interface AppTopBarProps {
   searchInput: string;
   onSearchChange: (value: string) => void;
   isScanning: boolean;
-  onOpenScanOptions: (mode: LibraryMode) => void;
-  onCancelScan: () => void;
-  onOpenBrowser?: () => void;
   gentleUnlocked: boolean;
   scanProgress: ScanProgress | null;
   scanStageLabel: string;
@@ -27,9 +27,6 @@ export function AppTopBar({
   searchInput,
   onSearchChange,
   isScanning,
-  onOpenScanOptions,
-  onCancelScan,
-  onOpenBrowser,
   gentleUnlocked,
   scanProgress,
   scanStageLabel,
@@ -47,45 +44,47 @@ export function AppTopBar({
   const showScanPanel = Boolean(scanProgress && isScanning);
   const showConversionPanel = conversionJobs.length > 0;
   const showSubtitlePanel = subtitleJobs.length > 0;
+  const [searchOpen, setSearchOpen] = useState(false);
+  const searchRef = useRef<HTMLInputElement | null>(null);
+  const { uiLanguage } = useUiPreferences();
+  const tr = (key: string) => t(key, uiLanguage);
+  useEffect(() => {
+    if (searchOpen) searchRef.current?.focus();
+  }, [searchOpen]);
 
   return (
     <>
-      <header className="topbar">
-        <div>
-          <p className="eyebrow">Local only · v{version}</p>
-          <h2>{displayName ? `${displayName}'s library` : "No external API server"}</h2>
-        </div>
+      <header className="topbar topbar-compact">
         <div className="topbar-actions">
-          <input
-            className="search-input"
-            placeholder="Search titles, video IDs, filenames, keywords..."
-            value={searchInput}
-            onChange={(e) => onSearchChange(e.target.value)}
-          />
-          <button
-            className="primary-button"
-            disabled={isScanning}
-            onClick={() => onOpenScanOptions("normal")}
-            type="button"
-          >
-            {isScanning ? "Scanning..." : "Scan library"}
-          </button>
-          {onOpenBrowser && <button className="ghost-button" onClick={onOpenBrowser} type="button">Browser</button>}
-          {isScanning ? (
+          <div className={`topbar-search${searchOpen || searchInput ? " open" : ""}`}>
             <button
-              className="scan-stop-btn"
-              onClick={onCancelScan}
-              title="Stop the running scan (Esc)"
+              aria-label={tr("topbar.search")}
+              className="topbar-icon-button"
+              onClick={() => setSearchOpen((open) => !open)}
+              title={tr("topbar.search")}
               type="button"
             >
-              ⏹ Stop scan
+              ⌕
             </button>
-          ) : null}
+            {(searchOpen || searchInput) && (
+              <input
+                aria-label={tr("topbar.searchHint")}
+                className="search-input"
+                onBlur={() => { if (!searchInput) setSearchOpen(false); }}
+                onChange={(e) => onSearchChange(e.target.value)}
+                placeholder={tr("topbar.searchPlaceholder")}
+                ref={searchRef}
+                value={searchInput}
+              />
+            )}
+          </div>
           <span
-            className={gentleUnlocked ? "monitor-status active" : "monitor-status"}
+            aria-label={gentleUnlocked ? tr("topbar.gentleOn") : tr("topbar.gentleOff")}
+            className={gentleUnlocked ? "monitor-status active topbar-status" : "monitor-status topbar-status"}
             title="Toggle Gentle mode with Ctrl+Alt+D"
           >
-            Gentle {gentleUnlocked ? "on" : "off"} · Ctrl+Alt+D
+            <span aria-hidden="true">◐</span>
+            {gentleUnlocked ? "on" : "off"}
           </span>
         </div>
       </header>
@@ -95,7 +94,7 @@ export function AppTopBar({
           {showScanPanel && (
             <section className="panel realtime-monitor" aria-label="Realtime scan monitor">
               <div className="realtime-monitor-row">
-                <span className="monitor-status active">Scan</span>
+                <span className="monitor-status active">{tr("topbar.monitorScan")}</span>
                 <span className="realtime-monitor-stat">
                   {scanStageLabel} · {scanProgress!.processedFiles}/{scanProgress!.totalFiles} · {scanProgress!.imported} added
                 </span>
@@ -109,7 +108,7 @@ export function AppTopBar({
           {showConversionPanel && (
             <section className="panel realtime-monitor" aria-label="Realtime video conversion monitor">
               <div className="realtime-monitor-row">
-                <span className={runningConversion ? "monitor-status active" : "monitor-status"}>Convert</span>
+                <span className={runningConversion ? "monitor-status active" : "monitor-status"}>{tr("topbar.monitorConvert")}</span>
                 <span className="realtime-monitor-stat">{conversionJobs.length} active</span>
                 {runningConversion && (
                   <span className="realtime-monitor-current" title={`${runningConversion.movieTitle} — ${runningConversion.message}`}>
@@ -123,7 +122,7 @@ export function AppTopBar({
           {showSubtitlePanel && (
             <section className="panel realtime-monitor" aria-label="Realtime subtitle generation monitor">
               <div className="realtime-monitor-row">
-                <span className={runningSubtitle ? "monitor-status active" : "monitor-status"}>Subtitles</span>
+                <span className={runningSubtitle ? "monitor-status active" : "monitor-status"}>{tr("topbar.monitorSubtitles")}</span>
                 <span className="realtime-monitor-stat">{subtitleJobs.length} active</span>
                 {runningSubtitle && (
                   <span className="realtime-monitor-current" title={`${runningSubtitle.movieTitle} — ${runningSubtitle.message}`}>

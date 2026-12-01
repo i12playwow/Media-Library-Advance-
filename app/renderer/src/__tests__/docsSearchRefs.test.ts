@@ -559,7 +559,10 @@ const appendTokenExpression =
 const trackedFiles = execSync("git ls-files", { cwd: repoRoot, encoding: "utf8" })
   .split(/\r?\n/)
   .map((f) => f.trim())
-  .filter((f) => f.length > 0);
+  .filter((f) => f.length > 0)
+  // Deletions land in the working tree before they land in the index; a
+  // tracked-but-deleted file has no content to scan and must not throw.
+  .filter((f) => fs.existsSync(path.join(repoRoot, f)));
 const trackedMdFiles = trackedFiles.filter((f) => f.toLowerCase().endsWith(".md"));
 const trackedWorkflowAndScriptFiles = trackedFiles.filter(
   (f) =>
@@ -737,14 +740,36 @@ const lintCode = stripLineComments(fs.readFileSync(lintSourcePath, "utf8"));
 const mainCode = stripLineComments(mainSource);
 const preloadCode = stripLineComments(preloadSource);
 
+/**
+ * Services that own part of the IPC surface themselves instead of routing
+ * every handler through main.ts. Listed explicitly so a channel handled in a
+ * service is never miscounted as missing; each service must still register
+ * literal channel names.
+ */
+const HANDLER_SERVICES = ["deviceShare.cjs"] as const;
+
+/** ipcMain.handle( — literal "prefix:name", in either quote style. */
 const IPC_HANDLE_OPEN_RE = /ipcMain\.handle\(/g;
-const IPC_HANDLE_LIT_RE = /ipcMain\.handle\(\s*"([a-zA-Z0-9]+:[a-zA-Z0-9]+)"/g;
+const IPC_HANDLE_LIT_RE = /ipcMain\.handle\(\s*["']([a-zA-Z0-9-]+:[a-zA-Z0-9-]+)["']/g;
+
+/** Every channel main.ts (and the services above) actually handles. */
+function handledChannels(): string[] {
+  const channels = [...mainCode.matchAll(IPC_HANDLE_LIT_RE)].map((m) => m[1]);
+  for (const service of HANDLER_SERVICES) {
+    const file = path.join(repoRoot, "app", "services", service);
+    if (!fs.existsSync(file)) continue;
+    const code = stripLineComments(fs.readFileSync(file, "utf8"));
+    channels.push(...[...code.matchAll(IPC_HANDLE_LIT_RE)].map((m) => m[1]));
+  }
+  return channels;
+}
+
 const INVOKE_OPEN_RE = /invoke\(/g;
-const INVOKE_LIT_RE = /invoke\(\s*"([a-zA-Z0-9]+:[a-zA-Z0-9]+)"/g;
+const INVOKE_LIT_RE = /invoke\(\s*"([a-zA-Z0-9-]+:[a-zA-Z0-9-]+)"/g;
 const SEND_OPEN_RE = /\.send\(/g;
-const SEND_LIT_RE = /\.send\(\s*"([a-zA-Z0-9]+:[a-zA-Z0-9]+)"/g;
+const SEND_LIT_RE = /\.send\(\s*"([a-zA-Z0-9-]+:[a-zA-Z0-9-]+)"/g;
 const ON_OPEN_RE = /[^a-zA-Z]on\(/g;
-const ON_LIT_RE = /[^a-zA-Z]on\(\s*"([a-zA-Z0-9]+:[a-zA-Z0-9]+)"/g;
+const ON_LIT_RE = /[^a-zA-Z]on\(\s*"([a-zA-Z0-9-]+:[a-zA-Z0-9-]+)"/g;
 
 // it() bodies are sliced by this file's own formatting convention: each it
 // opens at exactly two-space indent and closes with `});` at the same indent.
@@ -849,6 +874,13 @@ const SEARCH_WRITE_PATHS: Array<{ method: string; fragments: string[]; exact: st
     method: "setMovieDisplayName",
     fragments: ["UPDATE movies SET display_name = ?, updated_at = ? WHERE id = ?"],
     exact: ["UPDATE movies SET display_name = ?, updated_at = ? WHERE id = ?"],
+  },
+  {
+    // Bilingual titles: one statement stores both optional columns; blanks
+    // become NULL so resolution always falls back to the original title.
+    method: "setMovieTitles",
+    fragments: ["UPDATE movies SET title_en = ?, title_zh = ?, updated_at = ? WHERE id = ?"],
+    exact: ["UPDATE movies SET title_en = ?, title_zh = ?, updated_at = ? WHERE id = ?"],
   },
   {
     method: "relinkMovieSourcePath",
@@ -961,6 +993,7 @@ const SEARCH_READ_PATHS: Array<{ method: string; fragments: string[]; exact: str
       "SELECT * FROM movies",
       "AND",
       "ORDER BY updated_at DESC, title ASC",
+      "LIMIT ? OFFSET ?",
       "",
       "?",
       ",",
@@ -971,14 +1004,16 @@ const SEARCH_READ_PATHS: Array<{ method: string; fragments: string[]; exact: str
   {
     method: "countMovies",
     fragments: [
-      "SELECT * FROM movies",
+      // A COUNT aggregate, not a row fetch: the sidebar counts without
+      // materializing every matching movie.
+      "SELECT COUNT(*) AS total FROM movies",
     ],
     exact: [
       "source_missing = 0",
       "normal", "gentle", "library_mode = 'normal'", "library_mode = 'normal'", "library_mode = 'gentle'",
       "",
       "",
-      "SELECT * FROM movies",
+      "SELECT COUNT(*) AS total FROM movies",
       "AND",
       "WHERE ${clauses.join(\" AND \")}"
     ],
@@ -986,16 +1021,20 @@ const SEARCH_READ_PATHS: Array<{ method: string; fragments: string[]; exact: str
   {
     method: "countMoviesByMode",
     fragments: [
-      "SELECT * FROM movies",
+      // One grouped scan reports the whole total/normal/gentle split.
+      "SELECT library_mode, COUNT(*) AS count FROM movies",
+      "GROUP BY library_mode",
     ],
     exact: [
       "source_missing = 0",
       "normal", "gentle", "library_mode = 'normal'", "library_mode = 'normal'", "library_mode = 'gentle'",
       "",
       "",
-      "SELECT * FROM movies",
+      "SELECT library_mode, COUNT(*) AS count FROM movies",
       "AND",
       "WHERE ${clauses.join(\" AND \")}",
+      "GROUP BY library_mode",
+      // The split loop's mode comparison.
       "gentle"
     ],
   },
@@ -1113,7 +1152,9 @@ const SEARCH_READ_PATHS: Array<{ method: string; fragments: string[]; exact: str
 // ── drift class 6 data: the IPC surface table (architecture.md), parsed ────
 function parseIpcSurfaceTable(markdown: string): Map<string, { channels: string[]; pushes: string[] }> {
   const table = new Map<string, { channels: string[]; pushes: string[] }>();
-  const rows = [...markdown.matchAll(/^\| `([a-z]+):\*` \| [^|]+ \| (.+) \|$/gm)];
+  // Prefixes may contain hyphens (device-share:*), matching the channel-name
+  // rule below.
+  const rows = [...markdown.matchAll(/^\| `([a-z-]+):\*` \| [^|]+ \| (.+) \|$/gm)];
   if (rows.length === 0) throw new Error("no IPC surface table rows found in architecture.md");
   for (const [, prefix, channelCell] of rows) {
     const channels: string[] = [];
@@ -1122,7 +1163,7 @@ function parseIpcSurfaceTable(markdown: string): Map<string, { channels: string[
       // Annotations like (invoke), (push), (PIN) are prose, not contract:
     // classification keys only on "(push)". Channel names may contain
     // digits (player:convertToMp4).
-    const m = /^\s*`([a-zA-Z0-9]+:[a-zA-Z0-9]+)`(?:\s*\([a-zA-Z]+\))?\s*$/.exec(raw);
+    const m = /^\s*`([a-zA-Z0-9-]+:[a-zA-Z0-9-]+)`(?:\s*\([a-zA-Z]+\))?\s*$/.exec(raw);
       if (!m) throw new Error(`unrecognized channel entry in architecture.md: ${JSON.stringify(raw)}`);
       (raw.includes("(push)") ? pushes : channels).push(m[1]);
     }
@@ -1355,7 +1396,7 @@ describe("layer 1 — the doc-drift lint (drift classes 2, 3, 4, 5, 6, 7, 8, 9, 
       scripts["pretest:e2e"].indexOf("verify:abi:electron")
     );
     expect(scripts.start).toBe(
-      "node scripts/setup-doctor.cjs --check --quiet --skip esbuild && npm run rebuild:electron && electron ."
+      "node scripts/setup-doctor.cjs --check --quiet --skip esbuild && npm run rebuild:electron && node scripts/dev.cjs --start"
     );
     expect(scripts.postinstall).toBe("electron-builder install-app-deps");
   });
@@ -2433,7 +2474,7 @@ describe("layer 1 — the doc-drift lint (drift classes 2, 3, 4, 5, 6, 7, 8, 9, 
   it("drift class 6: every named channel is real: documented = exposed = handled (invokes)", () => {
     const documented = [...ipcSurface.values()].flatMap((p) => p.channels);
     const exposed = [...preloadCode.matchAll(/invoke\(\s*"([^"]+)"/g)].map((m) => m[1]);
-    const handled = [...mainCode.matchAll(/ipcMain\.handle\(\s*"([^"]+)"/g)].map((m) => m[1]);
+    const handled = handledChannels();
 
     expect(documented.length, "documented invoke channels").toBe(exposed.length);
     expect(handled.length, "ipcMain.handle registrations").toBe(exposed.length);

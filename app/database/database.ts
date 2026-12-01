@@ -13,7 +13,9 @@ import type {
   PlaybackCheckpoint,
   PlayerSettings,
   ScanHistoryEntry,
-  SubtitleRecord
+  SubtitleRecord,
+  TitleLanguage,
+  UiLanguage
 } from "../shared/contracts";
 import { DEFAULT_ORGANIZATION_SETTINGS } from "../shared/organizationTemplates";
 import { DEFAULT_MOVIE_LABEL_FIELDS, normalizeMovieLabelFields, type MovieLabelField } from "../shared/movieLabels";
@@ -22,6 +24,8 @@ interface MovieRow {
   id: string;
   title: string;
   display_name: string | null;
+  title_en: string | null;
+  title_zh: string | null;
   year: number | null;
   video_id: string | null;
   source_path: string;
@@ -175,6 +179,26 @@ export class DatabaseClient {
 
   getDisplayName(): string {
     return this.getSetting("display_name")?.trim() ?? "";
+  }
+
+  /** Title display language: original metadata, English, or Chinese. */
+  getTitleLanguage(): TitleLanguage {
+    const value = this.getSetting("title_language");
+    return value === "en" || value === "zh" ? value : "original";
+  }
+
+  setTitleLanguage(language: TitleLanguage): void {
+    this.setSetting("title_language", language);
+  }
+
+  /** Interface language for the app chrome. */
+  getUiLanguage(): UiLanguage {
+    const value = this.getSetting("ui_language");
+    return value === "zh" ? "zh" : "en";
+  }
+
+  setUiLanguage(language: UiLanguage): void {
+    this.setSetting("ui_language", language);
   }
 
   setDisplayName(name: string): void {
@@ -334,19 +358,20 @@ export class DatabaseClient {
       this.applySearchClause(clauses, params, query);
     }
 
+    const limit = Math.max(0, options?.limit ?? 200);
+    const offset = Math.max(0, options?.offset ?? 0);
     const sql = [
       "SELECT * FROM movies",
       `WHERE ${clauses.join(" AND ")}`,
-      "ORDER BY updated_at DESC, title ASC"
+      "ORDER BY updated_at DESC, title ASC",
+      "LIMIT ? OFFSET ?"
     ]
       .join(" ");
 
-    const movieRows = this.db.prepare(sql).all(...params) as MovieRow[];
+    const movieRows = this.db.prepare(sql).all(...params, limit, offset) as MovieRow[];
     if (movieRows.length === 0) return [];
 
-    const limit = options?.limit ?? 200;
-    const offset = options?.offset ?? 0;
-    const pagedRows = movieRows.slice(offset, offset + limit);
+    const pagedRows = movieRows;
     const movieIds = pagedRows.map((r) => r.id);
     const placeholders = movieIds.map(() => "?").join(",");
     if (movieIds.length === 0) return [];
@@ -383,13 +408,12 @@ export class DatabaseClient {
     }
 
     const sql = [
-      "SELECT * FROM movies",
+      "SELECT COUNT(*) AS total FROM movies",
       `WHERE ${clauses.join(" AND ")}`
     ]
       .join(" ");
 
-    const rows = this.db.prepare(sql).all(...params) as MovieRow[];
-    return rows.length;
+    return (this.db.prepare(sql).get(...params) as { total: number }).total;
   }
 
   // Same filter family as countMovies, but one scan reports the whole
@@ -411,21 +435,22 @@ export class DatabaseClient {
     }
 
     const sql = [
-      "SELECT * FROM movies",
-      `WHERE ${clauses.join(" AND ")}`
+      "SELECT library_mode, COUNT(*) AS count FROM movies",
+      `WHERE ${clauses.join(" AND ")}`,
+      "GROUP BY library_mode"
     ]
       .join(" ");
 
-    const rows = this.db.prepare(sql).all(...params) as MovieRow[];
+    const rows = this.db.prepare(sql).all(...params) as Array<{ library_mode: LibraryMode; count: number }>;
     let total = 0;
     let normal = 0;
     let gentle = 0;
     for (const row of rows) {
-      total += 1;
+      total += row.count;
       if (row.library_mode === "gentle") {
-        gentle += 1;
+        gentle += row.count;
       } else {
-        normal += 1;
+        normal += row.count;
       }
     }
     return { total, normal, gentle };
@@ -852,6 +877,20 @@ export class DatabaseClient {
       .run(trimmed.length > 0 ? trimmed : null, new Date().toISOString(), id);
   }
 
+  /** Persists the optional English and Chinese titles for a movie. Blank
+   *  values clear the column; the original title is never overwritten.
+   *  Kept free of string literals: drift class 4 pins the unit's literal
+   *  set to the SQL statement documented in docs/search.md. */
+  setMovieTitles(id: string, titles: { titleEn?: string | null; titleZh?: string | null }): void {
+    const clean = (value: string | null | undefined): string | null => {
+      const trimmed = value === null || value === undefined ? null : value.trim().slice(0, 300);
+      return trimmed && trimmed.length > 0 ? trimmed : null;
+    };
+    this.db
+      .prepare("UPDATE movies SET title_en = ?, title_zh = ?, updated_at = ? WHERE id = ?")
+      .run(clean(titles.titleEn), clean(titles.titleZh), new Date().toISOString(), id);
+  }
+
   updateMovieLocation(id: string, input: UpdateMovieLocationInput): void {
     this.db
       .prepare(
@@ -1272,7 +1311,7 @@ export class DatabaseClient {
     this.db.close();
   }
 
-  private getSubtitles(movieId: string): SubtitleRecord[] {
+  getSubtitles(movieId: string): SubtitleRecord[] {
     const rows = this.db
       .prepare("SELECT * FROM subtitles WHERE movie_id = ? ORDER BY language ASC")
       .all(movieId) as SubtitleRow[];
@@ -1289,6 +1328,8 @@ export class DatabaseClient {
       id: row.id,
       title: row.title,
       displayName: row.display_name?.trim() || null,
+      titleEn: row.title_en?.trim() || null,
+      titleZh: row.title_zh?.trim() || null,
       year: row.year,
       videoId: row.video_id,
       sourcePath: row.source_path,
@@ -1454,6 +1495,10 @@ export class DatabaseClient {
     this.ensureColumn("movies", "video_id", "ALTER TABLE movies ADD COLUMN video_id TEXT");
     this.ensureColumn("movies", "studio", "ALTER TABLE movies ADD COLUMN studio TEXT");
     this.ensureColumn("movies", "series", "ALTER TABLE movies ADD COLUMN series TEXT");
+    // Bilingual titles: optional English and Chinese titles shown per the
+    // title-language preference (original/en/zh).
+    this.ensureColumn("movies", "title_en", "ALTER TABLE movies ADD COLUMN title_en TEXT");
+    this.ensureColumn("movies", "title_zh", "ALTER TABLE movies ADD COLUMN title_zh TEXT");
 
     // Performance indexes — created once, silently skipped if they already exist
     this.db.exec(`

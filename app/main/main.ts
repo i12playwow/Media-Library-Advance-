@@ -3,10 +3,10 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
 import { existsSync } from "node:fs";
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { type ChildProcessWithoutNullStreams } from "node:child_process";
 import type { BrowserWindow as BrowserWindowType } from "electron";
 
-const { app, BrowserWindow, dialog, ipcMain, protocol, session, shell, WebContentsView } = require("electron") as typeof import("electron");
+const { app, BrowserWindow, dialog, ipcMain, protocol, session, shell, WebContentsView, safeStorage } = require("electron") as typeof import("electron");
 import { DatabaseClient } from "../database/database";
 import { moveMovieToMode } from "../services/fileService";
 import { buildTargetSubtitlePath, parseNfoXml } from "../services/libraryLayout";
@@ -37,6 +37,7 @@ import type {
   ScanSummary,
   SubtitleScanResult,
   SubtitleModelAvailability,
+  SubgenRuntimeStatus,
   SubtitleModelDownloadProgress,
   SubtitleModelDownloadResult,
   SubtitleGenerationModel,
@@ -48,8 +49,19 @@ import type {
   MediaProcessingJobKind,
   MediaJobEnqueueResult,
   SubtitleQueueOptions,
+  SubtitleTranslationLanguage,
+  SubtitleTranslationOptions,
+  SubtitleTranslationProvider,
+  SubtitleTranslationSettings,
+  SubtitleTranslationSettingsInput,
+  SubtitleTranslationResult,
+  SubtitleTranslationModelStatus,
+  SubtitleTranslationModelDownloadResult,
+  SubtitleTranslationModelDownloadProgress,
   MovieLabelMode,
-  RelinkMissingResult
+  RelinkMissingResult,
+  TitleLanguage,
+  UiLanguage
 } from "../shared/contracts";
 
 let mainWindow: BrowserWindowType | null = null;
@@ -58,6 +70,8 @@ let gentleUnlocked = false;
 let activeScanToken: CancelToken | null = null;
 const activeSubtitleModelDownloads = new Map<SubtitleGenerationOptions["model"], Promise<SubtitleModelDownloadResult>>();
 let mediaProcessingQueue: ReturnType<typeof createMediaProcessingQueue>;
+let translationProvider: SubtitleTranslationProvider = "local";
+let encryptedGoogleApiKey: Buffer | null = null;
 
 function broadcastGentleState(message: string): void {
   mainWindow?.show();
@@ -149,6 +163,8 @@ function buildShellState(): AppShellState {
     platform: process.platform,
     gentleUnlocked,
     themeMode: database.getThemeMode(),
+    titleLanguage: database.getTitleLanguage(),
+    uiLanguage: database.getUiLanguage(),
     displayName: database.getDisplayName(),
     movieLabelMode: database.getMovieLabelMode(),
     movieLabelFields: database.getMovieLabelFields(),
@@ -235,91 +251,17 @@ function emptyPosterBackfillSummary(requested: number): PosterBackfillSummary {
   };
 }
 
-function resolveSubGenScriptPath(): string {
-  return require("../services/subgenRuntime.cjs").scriptPath(app);
-}
+const subGenXxl = require("../services/subgenXxlRuntime.cjs");
+const subgenModelDownload = require("../services/subgenModelDownload.cjs");
+const srtTranslateEngine = require("../services/srtTranslateEngine.cjs");
+const translationModelDownload = require("../services/srtTranslationModelDownload.cjs");
 
 function resolveSubGenModelsRoot(): string {
-  return require("../services/subgenRuntime.cjs").modelsRoot(app);
+  return subGenXxl.modelsRoot(app);
 }
 
-function resolveSubGenRequirementsPath(): string {
-  return require("../services/subgenRuntime.cjs").requirementsPath(app);
-}
-
-// ── Sub-Gen Python resolution and self-setup ───────────────────────────────
-// "python" is not a reliable command on Windows: the Microsoft Store alias
-// answers "Python was not found" instead of running, and many installs only
-// expose the py launcher. Probe the candidates once and cache the winner.
-let subGenPythonCommand: string[] | null = null;
-let subGenPythonProbe: Promise<string[] | null> | null = null;
-
-function probePythonCommand(command: string[]): Promise<boolean> {
-  return new Promise((resolve) => {
-    let settled = false;
-    const settle = (value: boolean) => {
-      if (!settled) {
-        settled = true;
-        resolve(value);
-      }
-    };
-    try {
-      const child = spawn(command[0], [...command.slice(1), "--version"], { windowsHide: true });
-      let output = "";
-      child.stdout.on("data", (chunk) => {
-        output += chunk.toString();
-      });
-      child.stderr.on("data", (chunk) => {
-        output += chunk.toString();
-      });
-      child.on("error", () => settle(false));
-      child.on("close", (code) => {
-        const lowered = output.toLowerCase();
-        settle(code === 0 && !lowered.includes("python was not found"));
-      });
-    } catch {
-      settle(false);
-    }
-  });
-}
-
-function resolveSubGenPython(): Promise<string[] | null> {
-  const managedPython = require("../services/subgenRuntime.cjs").pythonPath(app);
-  if (fs.existsSync(managedPython)) return Promise.resolve([managedPython]);
-  if (subGenPythonCommand) {
-    return Promise.resolve(subGenPythonCommand);
-  }
-  if (!subGenPythonProbe) {
-    const candidates = [["python"], ["py", "-3"], ["python3"]];
-    subGenPythonProbe = (async () => {
-      for (const candidate of candidates) {
-        if (await probePythonCommand(candidate)) {
-          subGenPythonCommand = candidate;
-          return candidate;
-        }
-      }
-      return null;
-    })();
-  }
-  return subGenPythonProbe;
-}
-
-type SubGenSpawnResult = { child: ChildProcessWithoutNullStreams } | { error: string };
-
-async function spawnSubGenPython(scriptArgs: string[], pythonOverride?: string[]): Promise<SubGenSpawnResult> {
-  const python = pythonOverride ?? (await resolveSubGenPython());
-  if (!python) {
-    return { error: "No Python interpreter was found (tried: python, py -3, python3)." };
-  }
-  try {
-    const child = spawn(python[0], [...python.slice(1), ...scriptArgs], {
-      cwd: app.getPath("userData"),
-      windowsHide: true
-    });
-    return { child };
-  } catch (error) {
-    return { error: (error as Error).message };
-  }
+function resolveSubGenXxlBinary(): string {
+  return subGenXxl.xxlBinaryPath(app);
 }
 
 interface SubGenProcessResult {
@@ -355,218 +297,205 @@ function tailOf(text: string, maxLines = 12): string {
   return lines.slice(-maxLines).join(" ");
 }
 
-function emitSubGenSetupProgress(
-  model: SubtitleGenerationModel,
-  message: string,
-  stage: SubtitleModelDownloadProgress["stage"]
-): void {
-  emitSubtitleModelDownloadProgress({
-    model,
-    stage,
-    fileName: null,
-    filesCompleted: 0,
-    totalFiles: 0,
-    downloadedBytes: 0,
-    totalBytes: null,
-    percent: stage === "completed" ? 100 : 0,
-    message
-  });
-}
-
-// Ensures faster-whisper + huggingface_hub exist, installing
-// resources/subgen/requirements.txt on demand — users should not have to run
-// pip by hand. The default `python` is not always able to host them (newer
-// interpreters can lack wheels for ctranslate2, faster-whisper's engine), so
-// each candidate interpreter is probed: an environment that already imports
-// wins immediately, otherwise the first where the install succeeds does.
-// Single-flight (concurrent callers share one run); a failed run clears the
-// cache so the next attempt retries. On success the chosen interpreter is
-// reused for every later Sub-Gen spawn.
-interface SubGenSetupResult {
-  ok: boolean;
-  message: string;
-  python: string[] | null;
-}
-
-const SUB_GEN_PYTHON_CANDIDATES: string[][] = [
-  ["python"],
-  ["py", "-3"],
-  ["py", "-3.14"],
-  ["py", "-3.13"],
-  ["py", "-3.12"],
-  ["py", "-3.11"],
-  ["python3"],
-  ["python3.13"],
-  ["python3.12"]
-];
-
-let subGenInstallPromise: Promise<SubGenSetupResult> | null = null;
-
-function ensureSubGenPackages(model: SubtitleGenerationModel): Promise<SubGenSetupResult> {
-  if (subGenInstallPromise) {
-    return subGenInstallPromise;
-  }
-
-  const installPromise = (async (): Promise<SubGenSetupResult> => {
-    const runnable: string[][] = [];
-    for (const candidate of SUB_GEN_PYTHON_CANDIDATES) {
-      if (await probePythonCommand(candidate)) {
-        runnable.push(candidate);
-      }
-    }
-    if (runnable.length === 0) {
-      return {
-        ok: false,
-        message: buildSubGenSetupMessage("No Python interpreter was found (tried: python, py -3, python3)."),
-        python: null
-      };
-    }
-
-    const importsPackages = async (python: string[]): Promise<boolean> => {
-      const probe = await spawnSubGenPython(["-c", "import faster_whisper, huggingface_hub"], python);
-      if ("error" in probe) {
-        return false;
-      }
-      const result = await collectSubGenProcessResult(probe.child);
-      return result.code === 0;
-    };
-
-    // Fast path: an interpreter that already has the packages.
-    for (const candidate of runnable) {
-      if (await importsPackages(candidate)) {
-        subGenPythonCommand = candidate;
-        return { ok: true, message: "Sub-Gen packages are installed.", python: candidate };
-      }
-    }
-
-    // Install path: try each interpreter until the packages land somewhere
-    // usable (a newer Python may simply have no wheels for ctranslate2).
-    let lastFailure = "";
-    for (const candidate of runnable) {
-      emitSubGenSetupProgress(
-        model,
-        `Installing Sub-Gen packages (faster-whisper, huggingface_hub) with ${candidate.join(" ")}…`,
-        "starting"
-      );
-      const install = await spawnSubGenPython(
-        ["-m", "pip", "install", "--disable-pip-version-check", "-r", resolveSubGenRequirementsPath()],
-        candidate
-      );
-      if ("error" in install) {
-        lastFailure = install.error;
-        continue;
-      }
-      const installResult = await collectSubGenProcessResult(install.child);
-      if (installResult.code === 0 && (await importsPackages(candidate))) {
-        subGenPythonCommand = candidate;
-        emitSubGenSetupProgress(model, `Sub-Gen packages installed (${candidate.join(" ")}).`, "completed");
-        return { ok: true, message: "Sub-Gen packages installed.", python: candidate };
-      }
-      lastFailure = tailOf(`${installResult.stdout}\n${installResult.stderr}`) || `pip exited with code ${installResult.code}.`;
-    }
-
-    const message = buildSubGenSetupMessage(
-      `${lastFailure} Note: faster-whisper needs a Python version with ctranslate2 wheels (3.9–3.13).`
-    );
-    emitSubGenSetupProgress(model, message, "error");
-    return { ok: false, message, python: null };
-  })();
-
-  subGenInstallPromise = installPromise;
-  void installPromise.then((result) => {
-    if (!result.ok) {
-      subGenInstallPromise = null;
-    }
-  });
-
-  return installPromise;
-}
-
-function buildSubGenSetupMessage(detail?: string): string {
-  const suffix = detail ? ` ${detail}` : "";
-  return `Sub-Gen needs a working Python install plus faster-whisper and huggingface_hub. Install the packages from resources/subgen/requirements.txt, then try again.${suffix}`;
-}
-
 function emitSubtitleModelDownloadProgress(progress: SubtitleModelDownloadProgress): void {
   mainWindow?.webContents.send("subtitle:modelDownloadProgress", progress);
 }
 
-function isSubtitleSetupRequiredMessage(output: string): boolean {
-  const lowered = output.toLowerCase();
-  return lowered.includes("no module named") || lowered.includes("python was not found") || lowered.includes("not recognized");
+// FWXXL prints "Detected language: English" (full names); normalize to codes.
+
+const DETECTED_LANGUAGE_NAMES: Record<string, string> = {
+  english: "en",
+  japanese: "ja",
+  korean: "ko",
+  chinese: "zh",
+  spanish: "es",
+  french: "fr",
+  german: "de",
+  italian: "it",
+  portuguese: "pt",
+  russian: "ru",
+  thai: "th",
+  vietnamese: "vi",
+  indonesian: "id",
+  hindi: "hi",
+  arabic: "ar"
+};
+
+function normalizeDetectedLanguage(token: string): string {
+  const key = token.trim().toLowerCase();
+  if (DETECTED_LANGUAGE_NAMES[key]) {
+    return DETECTED_LANGUAGE_NAMES[key];
+  }
+  return /^[a-z]{2,3}$/i.test(token.trim()) ? key : "und";
 }
 
-function parseSubtitleScriptPayload(line: string): { event?: string; progress?: SubtitleModelDownloadProgress; result?: unknown } | null {
-  const trimmed = line.trim();
-  if (!trimmed) {
-    return null;
-  }
-
-  try {
-    return JSON.parse(trimmed) as { event?: string; progress?: SubtitleModelDownloadProgress; result?: unknown };
-  } catch {
-    return null;
-  }
-}
-
-function extractSubtitleScriptResult<T>(stdout: string): T | null {
-  const lines = stdout
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter(Boolean);
-
-  for (let index = lines.length - 1; index >= 0; index -= 1) {
-    const payload = parseSubtitleScriptPayload(lines[index]);
-    if (!payload) {
-      continue;
-    }
-
-    if (payload.event === "result") {
-      return (payload.result as T) ?? null;
-    }
-
-    return payload as T;
-  }
-
-  return null;
+async function getSubgenRuntimeStatus(): Promise<SubgenRuntimeStatus> {
+  const binaryPath = resolveSubGenXxlBinary();
+  const available = fs.existsSync(binaryPath);
+  return {
+    available,
+    binaryPath,
+    message: available ? null : subGenXxl.xxlMissingMessage(app)
+  };
 }
 
 async function getSubtitleModelAvailability(model: SubtitleGenerationOptions["model"]): Promise<SubtitleModelAvailability> {
-  const scriptPath = resolveSubGenScriptPath();
-  const modelsRoot = resolveSubGenModelsRoot();
+  return subGenXxl.checkModel(app, model);
+}
+
+// --- Local .srt translation (M2M100 via transformers.js, offline) ---
+function resolveTranslationModelsRoot(): string {
+  return srtTranslateEngine.modelsRoot(app);
+}
+
+async function getSubtitleTranslationModelStatus(): Promise<SubtitleTranslationModelStatus> {
+  return srtTranslateEngine.checkModel(app);
+}
+
+async function downloadSubtitleTranslationModel(): Promise<SubtitleTranslationModelDownloadResult> {
   try {
-    await fsp.access(scriptPath);
+    const { modelDir } = await translationModelDownload.downloadModel({
+      modelsRoot: resolveTranslationModelsRoot(),
+      onProgress: (progress: SubtitleTranslationModelDownloadProgress) => mainWindow?.webContents.send("subtitle:translationModelDownloadProgress", progress)
+    });
+    return { ok: true, available: true, modelPath: modelDir, message: "Translation model downloaded." };
+  } catch (error) {
+    const status = srtTranslateEngine.checkModel(app);
+    return {
+      ok: false,
+      available: status.available,
+      modelPath: status.modelPath,
+      message: error instanceof Error ? error.message : "Translation model download failed."
+    };
+  }
+}
+
+function normalizeSubtitleLanguageForTranslation(language: string | null | undefined): string | null {
+  const value = language?.trim().toLowerCase() ?? "";
+  if (value.startsWith("zh")) return "zh";
+  if (srtTranslateEngine.SUPPORTED_LANGUAGES.includes(value)) return value;
+  return null;
+}
+
+function loadSubtitleTranslationSettings(): void {
+  try {
+    const saved = JSON.parse(fs.readFileSync(path.join(app.getPath("userData"), "subtitle-translation-settings.json"), "utf8")) as { provider?: unknown; googleApiKey?: unknown };
+    translationProvider = saved.provider === "google" ? "google" : "local";
+    encryptedGoogleApiKey = typeof saved.googleApiKey === "string" ? Buffer.from(saved.googleApiKey, "base64") : null;
   } catch {
+    translationProvider = "local";
+    encryptedGoogleApiKey = null;
+  }
+}
+
+function getSubtitleTranslationSettings(): SubtitleTranslationSettings {
+  return { provider: translationProvider, hasGoogleApiKey: Boolean(encryptedGoogleApiKey) };
+}
+
+function saveSubtitleTranslationSettings(input: SubtitleTranslationSettingsInput): SubtitleTranslationSettings {
+  translationProvider = input.provider === "google" ? "google" : "local";
+  if (input.clearGoogleApiKey) encryptedGoogleApiKey = null;
+  if (typeof input.googleApiKey === "string" && input.googleApiKey.trim()) {
+    if (!safeStorage.isEncryptionAvailable()) throw new Error("Secure credential storage is unavailable on this system.");
+    encryptedGoogleApiKey = safeStorage.encryptString(input.googleApiKey.trim());
+  }
+  const settingsPath = path.join(app.getPath("userData"), "subtitle-translation-settings.json");
+  fs.writeFileSync(settingsPath, JSON.stringify({ provider: translationProvider, googleApiKey: encryptedGoogleApiKey?.toString("base64") ?? null }), { mode: 0o600 });
+  return getSubtitleTranslationSettings();
+}
+
+async function translateWithGoogle(cues: Array<{ start: number; end: number; text: string }>, targetLanguage: string): Promise<string[]> {
+  if (!encryptedGoogleApiKey) throw new Error("Add a Google Cloud Translation API key in Settings first.");
+  if (!safeStorage.isEncryptionAvailable()) throw new Error("Secure credential storage is unavailable on this system.");
+  const key = safeStorage.decryptString(encryptedGoogleApiKey);
+  const outputs: string[] = [];
+  for (let offset = 0; offset < cues.length; offset += 50) {
+    const batch = cues.slice(offset, offset + 50);
+    const response = await fetch(`https://translation.googleapis.com/language/translate/v2?key=${encodeURIComponent(key)}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ q: batch.map((cue) => cue.text), target: targetLanguage, format: "text" }),
+      signal: AbortSignal.timeout(30000)
+    });
+    const body = await response.json() as { data?: { translations?: Array<{ translatedText?: string }> }; error?: { message?: string } };
+    if (!response.ok || !body.data?.translations || body.data.translations.length !== batch.length) {
+      throw new Error(body.error?.message || `Google translation request failed (${response.status}).`);
+    }
+    outputs.push(...body.data.translations.map((item) => item.translatedText ?? ""));
+  }
+  return outputs;
+}
+
+async function runSubtitleTranslation(movie: MovieRecord, targetLanguage: SubtitleTranslationLanguage, provider: SubtitleTranslationProvider = translationProvider): Promise<SubtitleTranslationResult> {
+  if (!srtTranslateEngine.SUPPORTED_LANGUAGES.includes(targetLanguage)) {
+    return { ok: false, message: `Unsupported translation language: ${targetLanguage}.`, subtitlePath: null, sourceLanguage: null };
+  }
+
+  const subtitles = database.getSubtitles(movie.id) ?? [];
+  const source = subtitles.find((s) => s.path.toLowerCase().endsWith(".srt")) ?? subtitles[0];
+  if (!source) {
+    return { ok: false, message: "This title has no subtitle file to translate yet — generate or download one first.", subtitlePath: null, sourceLanguage: null };
+  }
+
+  const sourceBase = path.basename(source.path, path.extname(source.path));
+  if (sourceBase.toLowerCase().endsWith(`.${targetLanguage}`)) {
+    return { ok: false, message: `The selected subtitle is already in ${targetLanguage}.`, subtitlePath: source.path, sourceLanguage: targetLanguage };
+  }
+
+  const status = provider === "local" ? srtTranslateEngine.checkModel(app) : null;
+  if (status && !status.available) {
+    const download = await downloadSubtitleTranslationModel();
+    if (!download.ok) {
+      return { ok: false, message: `The translation model is not ready: ${download.message}`, subtitlePath: null, sourceLanguage: null };
+    }
+  }
+
+  let content: string;
+  try {
+    content = await fsp.readFile(source.path, "utf8");
+  } catch {
+    return { ok: false, message: `Could not read ${source.path}.`, subtitlePath: null, sourceLanguage: null };
+  }
+
+  const targetPath = path.join(path.dirname(source.path), `${sourceBase}.${targetLanguage}.srt`);
+  if (fs.existsSync(targetPath)) {
+    return { ok: false, message: `Translation already exists at ${targetPath}. Remove or rename it before translating again.`, subtitlePath: targetPath, sourceLanguage: null };
+  }
+  try {
+    const result = provider === "google"
+      ? await (async () => {
+        const parsed = srtTranslateEngine.parseSrt(content);
+        const translatable = parsed.filter((cue: { text: string }) => srtTranslateEngine.isTranslatable(cue.text));
+        const translated = await translateWithGoogle(translatable, targetLanguage);
+        let index = 0;
+        for (const cue of parsed) {
+          if (srtTranslateEngine.isTranslatable(cue.text)) cue.text = translated[index++];
+        }
+        return { srtContent: srtTranslateEngine.serializeSrt(parsed), cueCount: parsed.length, sourceLanguage: normalizeSubtitleLanguageForTranslation(source.language) ?? "auto" };
+      })()
+      : await srtTranslateEngine.translateSrt({
+      srtContent: content,
+      sourceLanguage: normalizeSubtitleLanguageForTranslation(source.language),
+      targetLanguage,
+      modelPath: srtTranslateEngine.modelDirectory(app),
+      onProgress: (progress: { cueIndex: number; totalCues: number; percent: number }) => mainWindow?.webContents.send("subtitle:translationProgress", {
+        movieId: movie.id,
+        cueIndex: progress.cueIndex,
+        totalCues: progress.totalCues,
+        percent: progress.percent
+      })
+    });
+    await fsp.writeFile(targetPath, result.srtContent, "utf8");
+    database.upsertSubtitle(movie.id, targetPath, targetLanguage);
     return {
-      model,
-      available: false,
-      modelPath: null,
-      message: buildSubGenSetupMessage("The generator script was not found.")
+      ok: true,
+      message: `Translated ${result.cueCount} cues to ${targetLanguage} (source: ${result.sourceLanguage}).`,
+      subtitlePath: targetPath,
+      sourceLanguage: result.sourceLanguage
     };
+  } catch (error) {
+    return { ok: false, message: error instanceof Error ? error.message : "Translation failed.", subtitlePath: null, sourceLanguage: null };
   }
-
-  const spawned = await spawnSubGenPython([scriptPath, "check-model", "--model", model, "--models-root", modelsRoot]);
-  if ("error" in spawned) {
-    return {
-      model,
-      available: false,
-      modelPath: null,
-      message: buildSubGenSetupMessage(spawned.error)
-    };
-  }
-
-  const { stdout, stderr } = await collectSubGenProcessResult(spawned.child);
-  const result = extractSubtitleScriptResult<SubtitleModelAvailability>(stdout);
-  if (result) {
-    return result;
-  }
-
-  return {
-    model,
-    available: false,
-    modelPath: null,
-    message: stderr.trim() || "Unable to check the selected Whisper model."
-  };
 }
 
 async function downloadSubtitleModel(model: SubtitleGenerationOptions["model"]): Promise<SubtitleModelDownloadResult> {
@@ -576,38 +505,23 @@ async function downloadSubtitleModel(model: SubtitleGenerationOptions["model"]):
   }
 
   const downloadPromise = (async (): Promise<SubtitleModelDownloadResult> => {
-    const scriptPath = resolveSubGenScriptPath();
     const modelsRoot = resolveSubGenModelsRoot();
     try {
-      await fsp.access(scriptPath);
-    } catch {
-      return {
-        ok: false,
+      const { modelDir } = await subgenModelDownload.downloadModel({
+        modelsRoot,
         model,
-        available: false,
-        modelPath: null,
-        message: buildSubGenSetupMessage("The generator script was not found."),
-        setupRequired: true
-      };
-    }
-
-    // Self-setup: faster-whisper + huggingface_hub are required to download a
-    // model, so install them on demand before spawning the downloader.
-    const setup = await ensureSubGenPackages(model);
-    if (!setup.ok) {
+        onProgress: emitSubtitleModelDownloadProgress
+      });
       return {
-        ok: false,
+        ok: true,
         model,
-        available: false,
-        modelPath: null,
-        message: setup.message,
-        setupRequired: true
+        available: true,
+        modelPath: modelDir,
+        message: `${model} model downloaded.`,
+        setupRequired: false
       };
-    }
-
-    const spawned = await spawnSubGenPython([scriptPath, "download-model", "--model", model, "--models-root", modelsRoot], setup.python ?? undefined);
-    if ("error" in spawned) {
-      const message = buildSubGenSetupMessage(spawned.error);
+    } catch (error) {
+      const message = (error as Error).message || "Whisper model download failed.";
       emitSubtitleModelDownloadProgress({
         model,
         stage: "error",
@@ -625,103 +539,9 @@ async function downloadSubtitleModel(model: SubtitleGenerationOptions["model"]):
         available: false,
         modelPath: null,
         message,
-        setupRequired: true
+        setupRequired: false
       };
     }
-
-    return new Promise<SubtitleModelDownloadResult>((resolve) => {
-      const child = spawned.child;
-      let stdout = "";
-      let stderr = "";
-      let stdoutBuffer = "";
-      let finalResult: SubtitleModelDownloadResult | null = null;
-
-      child.stdout.on("data", (chunk) => {
-        const text = chunk.toString();
-        stdout += text;
-        stdoutBuffer += text;
-
-        const lines = stdoutBuffer.split(/\r?\n/);
-        stdoutBuffer = lines.pop() ?? "";
-        for (const line of lines) {
-          const payload = parseSubtitleScriptPayload(line);
-          if (!payload) {
-            continue;
-          }
-
-          if (payload.event === "progress" && payload.progress) {
-            emitSubtitleModelDownloadProgress(payload.progress);
-            continue;
-          }
-
-          if (payload.event === "result") {
-            finalResult = payload.result as SubtitleModelDownloadResult;
-          }
-        }
-      });
-      child.stderr.on("data", (chunk) => {
-        stderr += chunk.toString();
-      });
-      child.on("error", (error) => {
-        const message = buildSubGenSetupMessage(error.message);
-        emitSubtitleModelDownloadProgress({
-          model,
-          stage: "error",
-          fileName: null,
-          filesCompleted: 0,
-          totalFiles: 0,
-          downloadedBytes: 0,
-          totalBytes: null,
-          percent: 0,
-          message
-        });
-        resolve({
-          ok: false,
-          model,
-          available: false,
-          modelPath: null,
-          message,
-          setupRequired: true
-        });
-      });
-      child.on("close", (code) => {
-        if (stdoutBuffer.trim().length > 0) {
-          const payload = parseSubtitleScriptPayload(stdoutBuffer);
-          if (payload?.event === "progress" && payload.progress) {
-            emitSubtitleModelDownloadProgress(payload.progress);
-          } else if (payload?.event === "result") {
-            finalResult = payload.result as SubtitleModelDownloadResult;
-          }
-        }
-
-        if (finalResult) {
-          resolve(finalResult);
-          return;
-        }
-
-        const message = stderr.trim() || stdout.trim() || `Whisper model download failed with exit code ${code}.`;
-        const setupRequired = isSubtitleSetupRequiredMessage(`${stdout}\n${stderr}`);
-        emitSubtitleModelDownloadProgress({
-          model,
-          stage: "error",
-          fileName: null,
-          filesCompleted: 0,
-          totalFiles: 0,
-          downloadedBytes: 0,
-          totalBytes: null,
-          percent: 0,
-          message: setupRequired ? buildSubGenSetupMessage(message) : message
-        });
-        resolve({
-          ok: false,
-          model,
-          available: false,
-          modelPath: null,
-          message: setupRequired ? buildSubGenSetupMessage(message) : message,
-          setupRequired
-        });
-      });
-    });
   })();
 
   activeSubtitleModelDownloads.set(model, downloadPromise);
@@ -809,17 +629,25 @@ function resolveSubtitleOutputPath(movie: MovieRecord, options: SubtitleGenerati
 }
 
 async function runSubtitleGeneration(movie: MovieRecord, options: SubtitleGenerationOptions): Promise<SubtitleGenerationResult> {
-  const scriptPath = resolveSubGenScriptPath();
-  const modelsRoot = resolveSubGenModelsRoot();
-  try {
-    await fsp.access(scriptPath);
-  } catch {
+  const xxlBinary = resolveSubGenXxlBinary();
+  if (!fs.existsSync(xxlBinary)) {
     return {
       ok: false,
-      message: buildSubGenSetupMessage("The generator script was not found."),
+      message: subGenXxl.xxlMissingMessage(app),
       subtitlePath: null,
       detectedLanguage: null,
       setupRequired: true
+    };
+  }
+
+  const availability = subGenXxl.checkModel(app, options.model);
+  if (!availability.available) {
+    return {
+      ok: false,
+      message: `The ${options.model} Whisper model is not downloaded yet — download it from the Sub-Gen panel first.`,
+      subtitlePath: null,
+      detectedLanguage: null,
+      setupRequired: false
     };
   }
 
@@ -834,40 +662,33 @@ async function runSubtitleGeneration(movie: MovieRecord, options: SubtitleGenera
     };
   }
   const finalTargetPath = resolvedOutput.outputPath;
+  const outputDir = path.dirname(finalTargetPath);
 
-  const args = [scriptPath, "generate", "--input", movie.sourcePath, "--output", finalTargetPath, "--model", options.model, "--models-root", modelsRoot];
-  if (options.language !== "auto") {
-    args.push("--language", options.language);
-  }
-
-  // Self-setup: transcription needs faster-whisper, so install on demand.
-  const setup = await ensureSubGenPackages(options.model);
-  if (!setup.ok) {
-    return {
-      ok: false,
-      message: setup.message,
-      subtitlePath: null,
-      detectedLanguage: null,
-      setupRequired: true
-    };
-  }
-
-  const spawned = await spawnSubGenPython(args, setup.python ?? undefined);
-  if ("error" in spawned) {
-    return {
-      ok: false,
-      message: buildSubGenSetupMessage(spawned.error),
-      subtitlePath: null,
-      detectedLanguage: null,
-      setupRequired: true
-    };
-  }
+  const args = subGenXxl.buildGenerateArgs({
+    input: movie.sourcePath,
+    outputDir,
+    model: options.model,
+    modelsRoot: resolveSubGenModelsRoot(),
+    language: options.language
+  });
 
   return new Promise<SubtitleGenerationResult>((resolve) => {
-    const child = spawned.child;
+    let child: ChildProcessWithoutNullStreams;
+    try {
+      child = subGenXxl.spawnXxl(app, args) as ChildProcessWithoutNullStreams;
+    } catch (error) {
+      resolve({
+        ok: false,
+        message: (error as Error).message,
+        subtitlePath: null,
+        detectedLanguage: null,
+        setupRequired: false
+      });
+      return;
+    }
+
     let stdout = "";
     let stderr = "";
-
     child.stdout.on("data", (chunk) => {
       stdout += chunk.toString();
     });
@@ -877,40 +698,59 @@ async function runSubtitleGeneration(movie: MovieRecord, options: SubtitleGenera
     child.on("error", (error) => {
       resolve({
         ok: false,
-        message: buildSubGenSetupMessage(error.message),
+        message: error.message,
         subtitlePath: null,
         detectedLanguage: null,
-        setupRequired: true
+        setupRequired: false
       });
     });
     child.on("close", (code) => {
       if (code !== 0) {
-        const setupRequired = isSubtitleSetupRequiredMessage(`${stdout}\n${stderr}`);
         resolve({
           ok: false,
-          message: setupRequired ? buildSubGenSetupMessage(stderr.trim() || stdout.trim()) : (stderr.trim() || stdout.trim() || `Subtitle generation failed with exit code ${code}.`),
+          message: tailOf(`${stderr}\n${stdout}`) || `Subtitle generation failed with exit code ${code}.`,
           subtitlePath: null,
           detectedLanguage: null,
-          setupRequired
+          setupRequired: false
         });
         return;
       }
 
       try {
-        const payload = JSON.parse(stdout.trim()) as { output: string; detected_language?: string | null };
-        const detectedLanguage = payload.detected_language?.trim() || (options.language === "auto" ? "und" : options.language);
-        database.upsertSubtitle(movie.id, payload.output, detectedLanguage);
+        // FWXXL writes `<input-basename>.srt` into --output_dir; move it onto
+        // the naming-convention target when they differ.
+        const producedPath = path.join(
+          outputDir,
+          `${path.basename(movie.sourcePath, path.extname(movie.sourcePath))}.srt`
+        );
+        if (!fs.existsSync(producedPath)) {
+          throw new Error("Faster-Whisper-XXL finished but no subtitle file was written.");
+        }
+        if (path.resolve(producedPath) !== path.resolve(finalTargetPath)) {
+          try {
+            fs.rmSync(finalTargetPath, { force: true });
+          } catch {
+            // Existing file may be locked; rename will surface the real error.
+          }
+          fs.renameSync(producedPath, finalTargetPath);
+        }
+
+        const languageMatch = /detected language\s*[:=]\s*([A-Za-z]+)/i.exec(stdout);
+        const detectedLanguage = options.language !== "auto"
+          ? options.language
+          : (languageMatch ? normalizeDetectedLanguage(languageMatch[1]) : "und");
+        database.upsertSubtitle(movie.id, finalTargetPath, detectedLanguage);
         resolve({
           ok: true,
-          message: `Subtitle generated at ${payload.output}`,
-          subtitlePath: payload.output,
+          message: `Subtitle generated at ${finalTargetPath}`,
+          subtitlePath: finalTargetPath,
           detectedLanguage,
           setupRequired: false
         });
-      } catch {
+      } catch (error) {
         resolve({
           ok: false,
-          message: stderr.trim() || "Subtitle generation completed but returned invalid output.",
+          message: tailOf(stderr) || (error as Error).message,
           subtitlePath: null,
           detectedLanguage: null,
           setupRequired: false
@@ -1014,6 +854,7 @@ async function backfillMoviePosters(
 // site's markup.
 
 function registerHandlers(): void {
+  require("../services/deviceShare.cjs").registerDeviceSharing({ app, ipcMain, getDatabase: () => database, getWindow: () => mainWindow });
   const browser = require("../services/inAppBrowser.cjs").createInAppBrowser({ app, BrowserWindow, WebContentsView, ipcMain, session, shell });
   ipcMain.handle("app:openBrowser", (event) => {
     if (event.sender !== mainWindow?.webContents) throw new Error("Open the browser from the main app window.");
@@ -1058,6 +899,24 @@ ipcMain.handle("player:windowAction",playerWindow.windowAction);
 
   ipcMain.handle("settings:setThemeMode", async (_event, themeMode: "dark" | "light") => {
     database.setThemeMode(themeMode);
+    return buildShellState();
+  });
+
+  ipcMain.handle("settings:getTitleLanguage", async () => {
+    return database.getTitleLanguage();
+  });
+
+  ipcMain.handle("settings:setTitleLanguage", async (_event, language: TitleLanguage) => {
+    database.setTitleLanguage(language === "en" || language === "zh" ? language : "original");
+    return buildShellState();
+  });
+
+  ipcMain.handle("settings:getUiLanguage", async () => {
+    return database.getUiLanguage();
+  });
+
+  ipcMain.handle("settings:setUiLanguage", async (_event, language: UiLanguage) => {
+    database.setUiLanguage(language === "zh" ? "zh" : "en");
     return buildShellState();
   });
 
@@ -1345,9 +1204,24 @@ const linkActressMovies = require("../services/actressMovies.cjs").createActress
     canRename: () => !activeScanToken && !libraryMove.isBusy()
   });
   ipcMain.handle("movies:renameFile", movieRenamer.rename);
+  ipcMain.handle("movies:autoRenameJav", (event, ids: string[]) => movieRenamer.autoRenameFromJavDatabase(event, ids));
+  const libraryMoveToFolder = require("../services/libraryMoveToFolder.cjs").createLibraryMoveToFolder({
+    database, dialog: dialog, getWindow: () => mainWindow,
+    isUnlocked: () => gentleUnlocked,
+    isScanning: () => Boolean(activeScanToken) || libraryMove.isBusy() || movieRenamer.isBusy()
+  });
+  ipcMain.handle("movies:moveToFolder", libraryMoveToFolder.run);
 
   ipcMain.handle("movies:setDisplayName", async (_event, id: string, displayName: string) => {
     database.setMovieDisplayName(id, typeof displayName === "string" ? displayName : "");
+    return true;
+  });
+  ipcMain.handle("movies:setTitles", async (_event, id: string, titles: { titleEn?: string | null; titleZh?: string | null }) => {
+    const safe = titles && typeof titles === "object" ? titles : {};
+    database.setMovieTitles(id, {
+      titleEn: typeof safe.titleEn === "string" || safe.titleEn === null ? safe.titleEn : undefined,
+      titleZh: typeof safe.titleZh === "string" || safe.titleZh === null ? safe.titleZh : undefined
+    });
     return true;
   });
   ipcMain.handle("scan:cancel", () => {
@@ -1392,6 +1266,13 @@ const linkActressMovies = require("../services/actressMovies.cjs").createActress
 
   ipcMain.handle("shell:openFile", async (_event, filePath: string) => {
     await shell.openPath(filePath);
+  });
+
+  ipcMain.handle("shell:openWithPlayer", async (_event, playerId: "emby" | "kodi", filePath: string) => {
+    const players = require("../services/externalPlayers.cjs");
+    const result = players.openWithPlayer(playerId, filePath);
+    if (!result.ok && result.url) await shell.openExternal(result.url);
+    return result;
   });
 
   ipcMain.handle("shell:showInFolder", (_event, filePath: string) => {
@@ -1723,7 +1604,8 @@ const linkActressMovies = require("../services/actressMovies.cjs").createActress
 
   ipcMain.handle("processing:getState", (): MediaProcessingQueueState => mediaProcessingQueue.state());
   ipcMain.handle("processing:enqueueMovie", (_event, movieId: string): MediaProcessingQueueState => {
-    mediaProcessingQueue.enqueueAutomatic(movieId);
+    // Manual request: publish right away so the queue badge updates on click.
+    mediaProcessingQueue.enqueueAutomatic(movieId, true);
     return mediaProcessingQueue.state();
   });
 
@@ -1733,7 +1615,7 @@ const linkActressMovies = require("../services/actressMovies.cjs").createActress
     if (!database.getMovie(movieId)) {
       return { queue: mediaProcessingQueue.state(), jobId: null };
     }
-    const jobId = mediaProcessingQueue.enqueue(movieId, "generate-subtitle", settings);
+    const jobId = mediaProcessingQueue.enqueue(movieId, "generate-subtitle", settings, true);
     return { queue: mediaProcessingQueue.state(), jobId };
   });
   ipcMain.handle("processing:cancelJob", (_event, jobId: string): MediaProcessingQueueState => {
@@ -1752,6 +1634,8 @@ const linkActressMovies = require("../services/actressMovies.cjs").createActress
     mediaProcessingQueue.clearFinished();
     return mediaProcessingQueue.state();
   });
+
+  ipcMain.handle("subtitle:getRuntimeStatus", async (): Promise<SubgenRuntimeStatus> => getSubgenRuntimeStatus());
 
   ipcMain.handle("subtitle:getModelAvailability", async (_event, model: SubtitleGenerationOptions["model"]): Promise<SubtitleModelAvailability> => {
     return getSubtitleModelAvailability(model);
@@ -1772,10 +1656,28 @@ const linkActressMovies = require("../services/actressMovies.cjs").createActress
 
     return resolveSubtitleOutputPath(movie, options);
   });
+
+  ipcMain.handle("subtitle:getTranslationSettings", async (): Promise<SubtitleTranslationSettings> => getSubtitleTranslationSettings());
+  ipcMain.handle("subtitle:saveTranslationSettings", async (_event, input: SubtitleTranslationSettingsInput): Promise<SubtitleTranslationSettings> => saveSubtitleTranslationSettings(input));
+  ipcMain.handle("subtitle:getTranslationStatus", async (): Promise<SubtitleTranslationModelStatus> => {
+    return getSubtitleTranslationModelStatus();
+  });
+
+  ipcMain.handle("subtitle:downloadTranslationModel", async (): Promise<SubtitleTranslationModelDownloadResult> => {
+    return downloadSubtitleTranslationModel();
+  });
+
+  ipcMain.handle("subtitle:translateForMovie", async (_event, movieId: string, options: SubtitleTranslationOptions): Promise<SubtitleTranslationResult> => {
+    const movie = database.getMovie(movieId);
+    if (!movie) {
+      return { ok: false, message: "Movie not found.", subtitlePath: null, sourceLanguage: null };
+    }
+    return runSubtitleTranslation(movie, options.targetLanguage, options.provider ?? translationProvider);
+  });
 }
 
-app.commandLine.appendSwitch("disable-gpu-shader-disk-cache");
-app.commandLine.appendSwitch("disable-http-cache");
+// Keep Chromium's normal disk caches enabled. Disabling them increases repeated
+// page and media work, which is especially noticeable in the embedded browser.
 
 const userDataOverride = process.env.MLA_USER_DATA_DIR?.trim();
 if (userDataOverride) {
@@ -1786,6 +1688,7 @@ app.whenReady().then(() => {
 
   const databasePath = path.join(app.getPath("userData"), "mla-plus.db");
   database = new DatabaseClient(databasePath);
+  loadSubtitleTranslationSettings();
   mediaProcessingQueue = createMediaProcessingQueue(database, {
     generateSubtitle: async (movieId, options) => {
       const movie = database.getMovie(movieId);
@@ -1823,9 +1726,22 @@ app.whenReady().then(() => {
   });
   registerHandlers();
   database.resetStaleRunningJobs();
-  for (const movie of database.listMovies({ includeGentle: false, limit: Number.MAX_SAFE_INTEGER })) mediaProcessingQueue.enqueueAutomatic(movie.id);
-  database.startMissingSweepTimer();
   createWindow();
+  // Automatic conversion/subtitle probing is deliberately deferred until the
+  // window is usable, then queued in small batches so a large library does
+  // not monopolize startup CPU or flood the processing queue.
+  setTimeout(() => {
+    const movies = database.listMovies({ includeGentle: false, limit: Number.MAX_SAFE_INTEGER });
+    let index = 0;
+    const enqueueBatch = () => {
+      const batch = movies.slice(index, index + 20);
+      index += batch.length;
+      for (const movie of batch) mediaProcessingQueue.enqueueAutomatic(movie.id);
+      if (index < movies.length) setTimeout(enqueueBatch, 250);
+    };
+    enqueueBatch();
+  }, 1200);
+  database.startMissingSweepTimer();
 
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) {

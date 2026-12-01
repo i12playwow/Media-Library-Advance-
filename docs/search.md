@@ -59,6 +59,7 @@ skip this table, the lint sends you back here.
 | `updateMoviePoster` | `UPDATE movies SET poster_url, poster_source, updated_at` | none | posters are deliberately invisible to the search clause; `poster_source` carries the specific web source (`javdatabase`/`javbus`/`imdb`/`tmdb`, legacy `web`, or `local`) so the UI can attribute each cover |
 | `updateMovieVideoId` | `UPDATE movies SET video_id, updated_at` | `video_id` | metadataService's ID-correction path |
 | `setMovieDisplayName` | `UPDATE movies SET display_name, updated_at` | none | per-video display-name override; a blank name is stored as `NULL` so the tile falls back to the original title |
+| `setMovieTitles` | `UPDATE movies SET title_en, title_zh, updated_at` | none | optional bilingual titles (English/Chinese) shown per the Settings title-language preference; a blank value is stored as `NULL` and resolution always falls back to the original metadata title |
 | `sweepMissingMovies` | `SELECT * FROM movies` (stat pass) + `UPDATE movies SET source_missing = ?, updated_at` per changed row, one transaction | none (the flag is a filter, not searched text) | the missing-file sweep: fresh-stats every source path, persists the outcome into `source_missing`, and re-syncs the search index if any write path drifted |
 
 That is the complete set: eight methods, one insert, six updates, one
@@ -79,9 +80,9 @@ and how it relates to search.
 | Method | Statement | Reads the search columns? | Notes |
 |---|---|---|---|
 | `applySearchClause` | the FTS MATCH subquery or the five-column `LIKE` clause | all five | the shared clause builder for the three hot paths below; a registered unit of its own so the lint can pin both branches |
-| `listMovies` | `SELECT * FROM movies` + `source_missing = 0` + the shared search clause + `ORDER BY updated_at DESC, title ASC` | all five | the library grid's entry point; filters on `library_mode` unless `includeGentle`, then pages in memory |
-| `countMovies` | `SELECT * FROM movies` + `source_missing = 0` + the shared search clause | all five | the same filter family for counts |
-| `countMoviesByMode` | `SELECT * FROM movies` + `source_missing = 0` + the shared search clause | all five | one scan reports the whole `total`/`normal`/`gentle` split for the sidebar's library snapshot; its `total` equals `countMovies` for the same options |
+| `listMovies` | `SELECT * FROM movies` + `source_missing = 0` + the shared search clause + `ORDER BY updated_at DESC, title ASC` + `LIMIT ? OFFSET ?` | all five | the library grid's entry point; filters on `library_mode` unless `includeGentle`, and pages in SQL so one screen never loads the whole library |
+| `countMovies` | `SELECT COUNT(*) AS total FROM movies` + `source_missing = 0` + the shared search clause | all five | the same filter family for counts; an aggregate, so the sidebar never materializes rows just to count them |
+| `countMoviesByMode` | `SELECT library_mode, COUNT(*) AS count FROM movies` + `source_missing = 0` + the shared search clause, `GROUP BY library_mode` | all five | one grouped scan reports the whole `total`/`normal`/`gentle` split for the sidebar's library snapshot; its `total` equals `countMovies` for the same options |
 | `getMovie` | `SELECT * FROM movies WHERE id = ?` | none by clause | single-row detail lookup |
 | `findMovieIdBySourcePath` | `SELECT id FROM movies WHERE source_path = ?` | `source_path`, exact match (no `LIKE`) | the dedupe/duplicate-check path |
 | `getMovieByVideoId` | `SELECT id, title FROM movies WHERE LOWER(video_id) = LOWER(?)` | `video_id`, case-folded exact match | metadata import's id lookup |

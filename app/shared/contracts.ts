@@ -48,6 +48,13 @@ export interface SubtitleModelAvailability {
   message: string | null;
 }
 
+/** Result of checking for the self-contained Faster-Whisper-XXL engine. */
+export interface SubgenRuntimeStatus {
+  available: boolean;
+  binaryPath: string;
+  message: string | null;
+}
+
 export interface SubtitleModelDownloadProgress {
   model: SubtitleGenerationModel;
   stage: "starting" | "downloading" | "completed" | "error";
@@ -67,6 +74,78 @@ export interface SubtitleModelDownloadResult {
   modelPath: string | null;
   message: string;
   setupRequired: boolean;
+}
+
+// --- Local .srt translation (M2M100 via transformers.js, fully offline) ---
+export const SUBTITLE_TRANSLATION_LANGUAGES = [
+  "zh", "en", "ja", "ko", "es", "fr", "de", "ru", "pt", "it"
+] as const;
+export type SubtitleTranslationLanguage = (typeof SUBTITLE_TRANSLATION_LANGUAGES)[number];
+
+export const SUBTITLE_TRANSLATION_LANGUAGE_LABELS: Record<SubtitleTranslationLanguage, string> = {
+  zh: "Chinese",
+  en: "English",
+  ja: "Japanese",
+  ko: "Korean",
+  es: "Spanish",
+  fr: "French",
+  de: "German",
+  ru: "Russian",
+  pt: "Portuguese",
+  it: "Italian"
+};
+
+export type SubtitleTranslationProvider = "local" | "google";
+export interface SubtitleTranslationSettings {
+  provider: SubtitleTranslationProvider;
+  hasGoogleApiKey: boolean;
+}
+export interface SubtitleTranslationSettingsInput {
+  provider: SubtitleTranslationProvider;
+  googleApiKey?: string;
+  clearGoogleApiKey?: boolean;
+}
+export interface SubtitleTranslationOptions {
+  targetLanguage: SubtitleTranslationLanguage;
+  provider?: SubtitleTranslationProvider;
+}
+
+export interface SubtitleTranslationResult {
+  ok: boolean;
+  message: string;
+  subtitlePath: string | null;
+  sourceLanguage: string | null;
+}
+
+export interface SubtitleTranslationModelStatus {
+  available: boolean;
+  modelPath: string | null;
+  message: string | null;
+}
+
+export interface SubtitleTranslationModelDownloadResult {
+  ok: boolean;
+  available: boolean;
+  modelPath: string | null;
+  message: string;
+}
+
+export interface SubtitleTranslationModelDownloadProgress {
+  stage: "starting" | "downloading" | "completed" | "error";
+  fileName: string | null;
+  filesCompleted: number;
+  totalFiles: number;
+  downloadedBytes: number;
+  totalBytes: number | null;
+  percent: number;
+  message: string;
+}
+
+export interface SubtitleTranslationProgress {
+  movieId: string;
+  cueIndex: number;
+  totalCues: number;
+  percent: number;
 }
 
 export interface MovieModeCounts {
@@ -106,6 +185,10 @@ export interface MovieRecord {
   id: string;
   title: string;
   displayName: string | null;
+  /** Optional English title; shown when the title-language preference is `en`. */
+  titleEn: string | null;
+  /** Optional Chinese title; shown when the title-language preference is `zh`. */
+  titleZh: string | null;
   year: number | null;
   videoId: string | null;
   sourcePath: string;
@@ -206,6 +289,13 @@ export interface MediaJobEnqueueResult {
 
 export type MovieLabelMode = "display-name" | "title" | "filename";
 
+/** Which language a movie title renders in. `original` keeps the metadata
+ *  title as-is; `en`/`zh` prefer the bilingual column, falling back. */
+export type TitleLanguage = "original" | "en" | "zh";
+
+/** Interface language for the app chrome. */
+export type UiLanguage = "en" | "zh";
+
 /** Which metadata lines a library card shows. See shared/movieLabels.ts for
  *  the catalogue; `title` is always present so a card is never blank. */
 import type { MovieLabelField } from "./movieLabels";
@@ -216,6 +306,8 @@ export interface AppShellState {
   platform: string;
   gentleUnlocked: boolean;
   themeMode: "dark" | "light";
+  titleLanguage: TitleLanguage;
+  uiLanguage: UiLanguage;
   displayName: string;
   movieLabelMode: MovieLabelMode;
   /** Ordered list of metadata lines shown on library cards. */
@@ -415,6 +507,7 @@ export interface LibraryMoveResult {
   failed: Array<{ id: string; error: string }>;
   skipped: number;
   cancelled: boolean;
+  targetFolder?: string;
 }
 export interface ActressMetadataRescanSummary {
   checked: number;

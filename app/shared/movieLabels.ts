@@ -3,6 +3,8 @@
 // the same movie renders differently on every install without any per-user
 // database writes — the choice is a settings value, the rendering is here.
 import { extractVideoId } from "./videoId";
+import { resolveMovieTitle } from "./titleLanguage";
+import type { TitleLanguage } from "./contracts";
 
 export type MovieLabelField =
   | "dvd-id"
@@ -93,6 +95,8 @@ export interface MovieLabelSource {
   subtitles: Array<unknown>;
   studio?: string | null;
   series?: string | null;
+  titleEn?: string | null;
+  titleZh?: string | null;
 }
 
 export interface MovieLabelParts {
@@ -117,10 +121,10 @@ const SHORT_LABEL: Partial<Record<MovieLabelField, string>> = {
   "subtitle-count": "Subs"
 };
 
-function valueFor(field: MovieLabelField, movie: MovieLabelSource): string {
+function valueFor(field: MovieLabelField, movie: MovieLabelSource, titleLanguage: TitleLanguage): string {
   switch (field) {
     case "title":
-      return movie.title?.trim() ?? "";
+      return resolveMovieTitle(movie, titleLanguage);
     case "display-name":
       return movie.displayName?.trim() ?? "";
     case "dvd-id":
@@ -150,12 +154,19 @@ function valueFor(field: MovieLabelField, movie: MovieLabelSource): string {
   }
 }
 
-/** Resolves the configured field list into renderable text for one movie. */
-export function buildMovieLabel(fields: readonly MovieLabelField[], movie: MovieLabelSource): MovieLabelParts {
+/** Resolves the configured field list into renderable text for one movie.
+ *  `titleLanguage` (Settings → Title language) picks which bilingual title
+ *  the `title` field shows; it never blanks a card — resolution always
+ *  falls back to the original metadata title. */
+export function buildMovieLabel(
+  fields: readonly MovieLabelField[],
+  movie: MovieLabelSource,
+  titleLanguage: TitleLanguage = "original"
+): MovieLabelParts {
   let primary: string | null = null;
   const details: MovieLabelParts["details"] = [];
   for (const field of normalizeMovieLabelFields(fields)) {
-    const value = valueFor(field, movie).trim();
+    const value = valueFor(field, movie, titleLanguage).trim();
     if (!value) {
       continue;
     }

@@ -30,22 +30,24 @@ this table):
 
 | Prefix | Owns | Channels |
 |---|---|---|
-| `settings:*` | preferences and metadata/organization settings | `settings:getGentleShortcut`, `settings:setGentleShortcut`, `settings:verifyGentlePin`, `settings:getThemeMode`, `settings:setThemeMode`, `settings:saveMetadata`, `settings:saveOrganization`, `settings:pickLibraryFolder`, `settings:setDisplayName`, `settings:setMovieLabelMode`, `settings:setMovieLabelFields`, `settings:getFtsHealth`, `settings:rebuildFtsIndex` |
+| `settings:*` | preferences and metadata/organization settings | `settings:getGentleShortcut`, `settings:setGentleShortcut`, `settings:verifyGentlePin`, `settings:getThemeMode`, `settings:setThemeMode`, `settings:getTitleLanguage`, `settings:setTitleLanguage`, `settings:getUiLanguage`, `settings:setUiLanguage`, `settings:saveMetadata`, `settings:saveOrganization`, `settings:pickLibraryFolder`, `settings:setDisplayName`, `settings:setMovieLabelMode`, `settings:setMovieLabelFields`, `settings:getFtsHealth`, `settings:rebuildFtsIndex` |
 | `gentle:*` | gentle mode state changes | `gentle:toggle` (invoke), `gentle:unlockResult` (push) |
 | `auth:*` | the same gentle gate, named for who may call it | `auth:unlockGentle` (PIN), `auth:toggleGentle` (shortcut) |
 | `app:*` | whole-shell snapshot and browser launch | `app:getState`, `app:openBrowser` |
-| `movies:*` | the library itself | `movies:list`, `movies:listAll`, `movies:summary`, `movies:remove`, `movies:scanWholeSystem`, `movies:selectModeIds`, `movies:count`, `movies:modeCounts`, `movies:pickScan`, `movies:scan`, `movies:addFiles`, `movies:ensurePosters`, `movies:refreshPosters`, `movies:backfillPosters`, `movies:moveMode`, `movies:batchMoveMode`, `movies:renameFile`, `movies:setDisplayName`, `movies:removeNoPosterNonAv`, `movies:sweepMissing`, `movies:forgetMissing`, `movies:relinkMissing` |
+| `movies:*` | the library itself | `movies:list`, `movies:listAll`, `movies:summary`, `movies:remove`, `movies:scanWholeSystem`, `movies:selectModeIds`, `movies:count`, `movies:modeCounts`, `movies:pickScan`, `movies:scan`, `movies:addFiles`, `movies:ensurePosters`, `movies:refreshPosters`, `movies:backfillPosters`, `movies:moveMode`, `movies:batchMoveMode`, `movies:moveToFolder`, `movies:renameFile`, `movies:autoRenameJav`, `movies:setDisplayName`, `movies:setTitles`, `movies:removeNoPosterNonAv`, `movies:sweepMissing`, `movies:forgetMissing`, `movies:relinkMissing` |
 | `scan:*` | scan lifecycle | `scan:cancel` (invoke), `scan:progress` (push) |
 | `library:*` | library roots | `library:addRoot` |
-| `shell:*` | OS integration | `shell:openFile`, `shell:showInFolder` |
+| `shell:*` | OS integration | `shell:openFile`, `shell:openWithPlayer`, `shell:showInFolder` |
 | `actress:*` | actress photos, regions, and metadata | `actress:getPhotos`, `actress:linkMovies`, `actress:rescanMetadata`, `actress:getRegions`, `actress:getRegion`, `actress:refreshPhotos`, `actress:removePhoto`, `actress:listPhotos`, `actress:setPrimaryPhoto`, `actress:setRegion`, `actress:setPhoto` |
 | `player:*` | playback | `player:openWindow`, `player:getWindowMovie`, `player:windowMovie` (push), `player:fetchSubtitles`, `player:downloadSubtitle`, `player:installSubtitle`, `player:getSettings`, `player:saveSettings`, `player:getPlaybackCheckpoint`, `player:savePlaybackCheckpoint`, `player:clearPlaybackCheckpoint`, `player:getFileUrl`, `player:convertToMp4`, `player:setFrameless`, `player:windowAction` |
-| `subtitle:*` | subtitle generation and local subtitle directories | `subtitle:addDir`, `subtitle:removeDir`, `subtitle:scan`, `subtitle:generateForMovie`, `subtitle:getModelAvailability`, `subtitle:downloadModel`, `subtitle:previewOutput`, `subtitle:modelDownloadProgress` (push) |
+| `subtitle:*` | subtitle generation and local subtitle directories | `subtitle:addDir`, `subtitle:removeDir`, `subtitle:scan`, `subtitle:generateForMovie`, `subtitle:getRuntimeStatus`, `subtitle:getModelAvailability`, `subtitle:downloadModel`, `subtitle:previewOutput`, `subtitle:modelDownloadProgress` (push), `subtitle:translateForMovie`, `subtitle:getTranslationSettings`, `subtitle:saveTranslationSettings`, `subtitle:getTranslationStatus`, `subtitle:downloadTranslationModel`, `subtitle:translationModelDownloadProgress` (push), `subtitle:translationProgress` (push) |
 | `processing:*` | automatic MP4 conversion and subtitle-generation queue (Generation Center) | `processing:getState`, `processing:enqueueMovie`, `processing:enqueueSubtitle`, `processing:cancelJob`, `processing:retryJob`, `processing:removeJob`, `processing:clearFinished`, `processing:changed` (push) |
 | `duplicates:*` | duplicate resolution | `duplicates:resolve` |
 | `guards:*` | guards-chain integrity state for the Settings page | `guards:getChainState`, `guards:listSegments` |
+| `device-share:*` | LAN sharing of the normal library to a phone (registered by `app/services/deviceShare.cjs`, not main.ts) | `device-share:state`, `device-share:start`, `device-share:stop`, `device-share:copy` |
 
-14 prefixes, 86 invoke channels (one `ipcMain.handle` each, all in main.ts),
+15 prefixes, 97 invoke channels (one `ipcMain.handle` each; all in main.ts
+except the four `device-share:*` channels registered by the sharing service),
 5 push channels (one `webContents.send` each, all in main.ts, subscribed via
 `onScanProgress`, `onGentleUnlockResult`, and
 `onSubtitleModelDownloadProgress`, `onProcessingChanged`, and
@@ -53,7 +55,7 @@ this table):
 
 Two invariants worth knowing beyond the table:
 
-- **Every named channel is real.** Each of the 86 invoke channels has a
+- **Every named channel is real.** Each of the 97 invoke channels has a
   matching `ipcMain.handle` in `app/main/main.ts` — the lint fails if an
   expose dangles or a handle has no expose. (Recreating this doc surfaced
   real rot: the `subtitle:addDir` / `subtitle:removeDir` / `subtitle:scan`
@@ -125,7 +127,8 @@ Enforced on these paths:
   target. `movies:scan` runs through `scanRootsForSession`, which empties the
   saved Gentle roots while locked, so a locked session never walks them.
 - **File changes.** `movies:moveMode`, `movies:batchMoveMode`,
-  `movies:renameFile`, `movies:remove`, and `duplicates:resolve` re-check the
+  `movies:moveToFolder`, `movies:renameFile`, `movies:remove`, and
+  `duplicates:resolve` re-check the
   stored mode and the main-process lock at execution time, after any
   confirmation dialog. Duplicate resolution also rejects the kept copy,
   paths outside the catalog and configured roots, non-video files, and
