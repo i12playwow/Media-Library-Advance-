@@ -103,6 +103,35 @@ describe("GenerationCenter", () => {
     expect(api.processingEnqueueSubtitle.mock.calls[0][0]).toBe("b");
   });
 
+  it("auto-renames the selection from JAVDatabase metadata and reports the outcome", async () => {
+    const refreshed = vi.fn(async () => {});
+    const api = installApi({
+      autoRenameFromJavDatabase: vi.fn(async () => ({
+        results: [
+          { id: "a", status: "renamed", fileName: "ABC-123 - Real Title.mp4" },
+          { id: "b", status: "failed", message: "No movie code found for a JAVDatabase lookup." }
+        ]
+      }))
+    });
+    render(
+      <GenerationCenter
+        movies={[makeMovie("a"), makeMovie("b"), makeMovie("c")]}
+        processingQueue={emptyQueue}
+        setSelectedMovieId={() => {}}
+        setActivePage={() => {}}
+        onSubtitleGenerated={refreshed}
+      />
+    );
+
+    fireEvent.click(await screen.findByText("Movie a"));
+    fireEvent.click(screen.getByText("Movie b"));
+    fireEvent.click(screen.getByRole("button", { name: "Auto-rename 2 from JAV metadata" }));
+
+    await waitFor(() => expect(api.autoRenameFromJavDatabase).toHaveBeenCalledWith(["a", "b"]));
+    await screen.findByText(/1 renamed from JAVDatabase metadata · 1 skipped/);
+    expect(refreshed).toHaveBeenCalledTimes(1);
+  });
+
   it("blocks queuing until the selected Whisper model is downloaded", async () => {
     const api = installApi({
       getSubtitleModelAvailability: async (model: string) => ({ model, available: false, modelPath: null, message: `${model} is not downloaded yet.` }),

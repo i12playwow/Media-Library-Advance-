@@ -64,81 +64,78 @@ function shutdown(children, code = 0) {
 }
 
 async function main() {
-  const initialBuild = spawnSync(bin("tsc"), ["-b"], {
-    cwd: rootDir,
-    env: {
-      ...process.env,
-      NODE_ENV: "development"
-    },
-    shell: isWindows,
-    stdio: "inherit"
-  });
-
-  if (initialBuild.status !== 0) {
-    process.exit(initialBuild.status ?? 1);
-  }
-
+  const startOnly = process.argv.includes("--start");
   const children = [];
   let exiting = false;
 
-  const tscWatch = run(bin("tsc"), ["-b", "--watch", "--preserveWatchOutput"]);
-  children.push(tscWatch);
-
-  const vite = run(bin("vite"), ["--host", "127.0.0.1", "--port", "5173", "--strictPort"]);
-  children.push(vite);
-
-  tscWatch.on("exit", (code) => {
-    if (!exiting) {
-      exiting = true;
-      shutdown(children.filter((child) => child !== tscWatch), code ?? 1);
-    }
-  });
-
-  vite.on("exit", (code) => {
-    if (!exiting) {
-      exiting = true;
-      shutdown(children.filter((child) => child !== vite), code ?? 1);
-    }
-  });
-
-  await waitForPort("127.0.0.1", 5173, 30000);
-
-  // The agent host exports ELECTRON_RUN_AS_NODE=1; if it leaks through,
-  // Electron boots as plain Node and require("electron") yields nothing.
-  const electronEnv = { ...process.env };
-  delete electronEnv.ELECTRON_RUN_AS_NODE;
-  delete electronEnv.ELECTRON_NO_ATTACH_CONSOLE;
-
-  const electron = spawn(bin("electron"), ["."], {
-    cwd: rootDir,
-    env: {
-      ...electronEnv,
-      NODE_ENV: "development",
-      ELECTRON_RENDERER_URL: "http://127.0.0.1:5173"
-    },
-    shell: isWindows,
-    stdio: "inherit"
-  });
-  children.push(electron);
-
-  electron.on("exit", (code) => {
-    if (!exiting) {
-      exiting = true;
-      shutdown(children.filter((child) => child !== electron), code ?? 0);
-    }
-  });
+  const watch = (child) => {
+    children.push(child);
+    child.on("error", (error) => {
+      if (!exiting) {
+        exiting = true;
+        console.error(error.message);
+        shutdown(children.filter((other) => other !== child), 1);
+      }
+    });
+    child.on("exit", (code) => {
+      if (!exiting) {
+        exiting = true;
+        shutdown(children.filter((other) => other !== child), code ?? 1);
+      }
+    });
+  };
 
   const stop = () => {
-    if (exiting) {
-      return;
-    }
-
+    if (exiting) return;
     exiting = true;
     shutdown(children, 0);
   };
 
   process.on("SIGINT", stop);
   process.on("SIGTERM", stop);
+
+  // npm start launches the prebuilt app; only npm run dev needs build/watch.
+  if (!startOnly) {
+    const initialBuild = spawnSync(bin("tsc"), ["-b"], {
+      cwd: rootDir,
+      env: {
+        ...process.env,
+        NODE_ENV: "development"
+      },
+      shell: isWindows,
+      stdio: "inherit"
+    });
+
+    if (initialBuild.error) throw initialBuild.error;
+    if (initialBuild.status !== 0) {
+      process.exit(initialBuild.status ?? 1);
+    }
+
+    watch(run(bin("tsc"), ["-b", "--watch", "--preserveWatchOutput"]));
+    watch(run(bin("vite"), ["--host", "127.0.0.1", "--port", "5173", "--strictPort"]));
+    await waitForPort("127.0.0.1", 5173, 30000);
+  }
+
+  // IDEs/agent hosts may force Electron into Node mode or inject Node hooks.
+  // Strip those only from the desktop child; Node build tools keep their env.
+  const electronEnv = { ...process.env };
+  delete electronEnv.ELECTRON_RUN_AS_NODE;
+  delete electronEnv.ELECTRON_NO_ATTACH_CONSOLE;
+  delete electronEnv.NODE_OPTIONS;
+  if (startOnly) {
+    delete electronEnv.ELECTRON_RENDERER_URL;
+  } else {
+    electronEnv.NODE_ENV = "development";
+    electronEnv.ELECTRON_RENDERER_URL = "http://127.0.0.1:5173";
+  }
+
+  // Resolve the executable directly so Windows needs no shell or .cmd shim.
+  watch(spawn(require("electron"), [rootDir, ...process.argv.slice(2).filter((arg) => arg !== "--start")], {
+    cwd: rootDir,
+    env: electronEnv,
+    shell: false,
+    stdio: "inherit"
+  }));
 }
 
 main().catch((error) => {

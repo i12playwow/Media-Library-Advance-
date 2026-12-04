@@ -15,7 +15,11 @@ import type {
   MovieRecord,
   SubtitleRecord
 } from "../shared/contracts";
-import { extractVideoId } from "../shared/videoId";
+import { extractVideoId, extractVideoIdFromPath } from "../shared/videoId";
+const { forFileSystem, fitPath } = require("./longPath.cjs") as {
+  forFileSystem: (input: string) => string;
+  fitPath: (input: string) => { path: string; shortened: boolean };
+};
 
 function normalizeRootList(value: unknown): string[] {
   if (!Array.isArray(value)) {
@@ -47,7 +51,7 @@ export async function moveMovieToMode(
 
   const resolvedVideoId =
     movie.videoId ??
-    extractVideoId(path.basename(movie.sourcePath, path.extname(movie.sourcePath)));
+    extractVideoIdFromPath(movie.sourcePath);
   const actresses = movie.actresses;
   const targetDirectory = await ensureLibraryTargetDirectory(targetRoot, {
     libraryMode: targetMode,
@@ -60,7 +64,7 @@ export async function moveMovieToMode(
     organizationSettings
   });
 
-  const targetVideoPath = await ensureUniquePath(
+  const targetVideoPath = fitPath(await ensureUniquePath(
     buildTargetVideoPath(targetDirectory, {
       libraryMode: targetMode,
       title: movie.title,
@@ -71,7 +75,7 @@ export async function moveMovieToMode(
       resolveLongPath: true,
       organizationSettings
     }, path.extname(movie.sourcePath))
-  );
+  )).path;
   assertPathWithinRoot(targetRoot, targetVideoPath);
 
   const targetNfoPath = assertPathWithinRoot(
@@ -92,7 +96,7 @@ export async function moveMovieToMode(
   const targetSubtitles: SubtitleRecord[] = [];
 
   for (const subtitle of movie.subtitles) {
-    const targetSubtitlePath = await ensureUniquePath(
+    const targetSubtitlePath = fitPath(await ensureUniquePath(
       buildTargetSubtitlePath({
         directory: targetDirectory,
         title: movie.title,
@@ -107,7 +111,7 @@ export async function moveMovieToMode(
         organizationSettings
       }),
       reservedPaths
-    );
+    )).path;
     assertPathWithinRoot(targetRoot, targetSubtitlePath);
     targetSubtitles.push({
       ...subtitle,
@@ -241,30 +245,56 @@ function getErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+/**
+ * Refuses a move whose destination is already occupied by a different file.
+ *
+ * `fs.rename` replaces an existing target silently — on Windows and POSIX
+ * alike — so a destination computed before something else appeared there would
+ * be destroyed without a word. Every current caller passes a path it has
+ * already uniquified, so this changes nothing today; it exists so a future
+ * caller cannot inherit the silent overwrite.
+ *
+ * Renaming onto the same entry is allowed: a case-only rename on Windows, or a
+ * second path to the same file, has nothing to lose.
+ */
+async function assertMoveTargetFree(sourcePath: string, targetPath: string): Promise<void> {
+  const sameEntry =
+    process.platform === "win32"
+      ? sourcePath.toLowerCase() === targetPath.toLowerCase()
+      : sourcePath === targetPath;
+  if (sameEntry) return;
+
+  let source;
+  try {
+    source = await fs.lstat(forFileSystem(sourcePath));
+  } catch {
+    return; // Missing source: let rename report the real error.
+  }
+
+  let target;
+  try {
+    target = await fs.lstat(forFileSystem(targetPath));
+  } catch {
+    return; // Nothing there — the normal case.
+  }
+
+  if (target.dev === source.dev && target.ino === source.ino) return; // Same file, other path.
+
+  throw Object.assign(new Error(`A file already exists at "${targetPath}".`), { code: "EEXIST" });
+}
+
 /** Robust file move for Windows + cross-device scenarios.
  *  Handles: EXDEV (cross-drive), EPERM/EACCES (read-only attr / ACL),
  *  EBUSY (file locked — retries up to 5× with 300 ms back-off). */
 export async function moveFile(sourcePath: string, targetPath: string): Promise<void> {
   const RETRIES = 5;
   const RETRY_DELAY_MS = 300;
-  const isWindows = process.platform === "win32";
-
-  function toExtended(p: string) {
-    if (!isWindows) return p;
-    // absolute path with backslashes
-    const abs = path.resolve(p);
-    if (abs.startsWith("\\\\?\\")) return abs;
-    if (abs.startsWith("\\\\")) {
-      // UNC path: convert \\server\share to \\?\UNC\server\share
-      return `\\\\?\\UNC\\${abs.slice(2).replace(/\\/g, "\\")}`;
-    }
-    return `\\\\?\\${abs}`;
-  }
+  await assertMoveTargetFree(sourcePath, targetPath);
   for (let attempt = 1; attempt <= RETRIES; attempt++) {
       try {
-      // Attempt using extended paths on Windows to resolve long-path issues
-      const src = isWindows ? toExtended(sourcePath) : sourcePath;
-      const dst = isWindows ? toExtended(targetPath) : targetPath;
+      // Extended paths on Windows so a deep folder does not fail the move.
+      const src = forFileSystem(sourcePath);
+      const dst = forFileSystem(targetPath);
       await fs.rename(src, dst);
       return;
     } catch (error) {
@@ -276,8 +306,8 @@ export async function moveFile(sourcePath: string, targetPath: string): Promise<
       }
 
       if (code === "EXDEV" || code === "EPERM" || code === "EACCES") {
-        const src = isWindows ? toExtended(sourcePath) : sourcePath;
-        const dst = isWindows ? toExtended(targetPath) : targetPath;
+        const src = forFileSystem(sourcePath);
+        const dst = forFileSystem(targetPath);
         await fs.copyFile(src, dst, fsConstants.COPYFILE_EXCL);
         await fs.chmod(src, 0o666).catch(() => undefined);
         try {

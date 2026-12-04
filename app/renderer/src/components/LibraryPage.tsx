@@ -3,18 +3,20 @@ import { LibraryCounts } from "./LibraryCounts";
 import type React from "react";
 import { useEffect, useRef, useState } from "react";
 import type { LibraryMode, MovieLabelField, MovieRecord } from "../../../shared/contracts";
-import { SORT_LABELS, type SortMode } from "../../../shared/librarySort";
 import { distinctPosterMovies } from "../distinctPosterMovies";
 import { MovieTile } from "./MovieTile";
+import { MovieIconTile } from "./MovieIconTile";
+import { LibraryDropPanel } from "./LibraryDropPanel";
+import { facesForMovie, type MovieActressIndex } from "../hooks/useMovieActressIndex";
+import type { BrowseDensity } from "./BrowseDock";
+import { t } from "../../../shared/uiStrings";
+import { useUiPreferences } from "../hooks/useUiPreferences";
 
 interface LibraryPageProps {
   movies: MovieRecord[];
   sortedMovies: MovieRecord[];
   movieTotalCount: number;
-  sortMode: SortMode;
-  setSortMode: (mode: SortMode) => void;
   gridColumns: number;
-  changeGridColumns: (cols: number) => void;
   selectedMovieId: string | null;
   selectedIdSet: Set<string>;
   isScanning: boolean;
@@ -23,28 +25,33 @@ interface LibraryPageProps {
   handleTileClick: (movie: MovieRecord, event: React.MouseEvent) => void;
   toggleSelected: (movieId: string) => void;
   setContextMenu: (menu: { movie: MovieRecord; x: number; y: number } | null) => void;
-  openScanOptions: (mode: LibraryMode) => void;
-  selectAllMode: (mode: LibraryMode) => Promise<void>;
+  /** Opens the full movie panel for one id. */
+  onOpenDetails: (movieId: string) => void;
   gentleUnlocked: boolean;
-  selectMissingPosterTitles: () => void;
-  handleRefreshSelectedPosters: (movieIds?: string[]) => Promise<void>;
   handleBatchMove: (mode: LibraryMode) => Promise<void>;
+  /** Move an explicit id list between library modes (drag panel). */
+  onMoveIds?: (ids: string[], mode: LibraryMode) => Promise<void>;
+  /** Move an explicit id list into a user-picked folder (drag panel). */
+  onMoveIdsToFolder?: (ids: string[]) => Promise<void>;
   onRemoveMovies?: (ids: string[], action: "library" | "trash" | "delete-permanently") => Promise<void>;
-  onRemoveNoPosterNonAv?: () => Promise<void>;
   loadMoreMovies: () => Promise<void>;
   PAGE_SIZE: number;
   onPlayMovie: (movie: MovieRecord) => void;
   movieLabelFields: MovieLabelField[];
+  /** Icons (compact) or Cards (full metadata). Defaults to icons. */
+  density: BrowseDensity;
+  /** Group duplicate copies before rendering. Owned by the Filter dock. */
+  groupCopies: boolean;
+  /** movie id → cast faces, so each card can show its actress badges. */
+  actressIndex?: MovieActressIndex;
+  onOpenActress?: (name: string) => void;
 }
 
 export function LibraryPage({
   movies,
   sortedMovies,
   movieTotalCount,
-  sortMode,
-  setSortMode,
   gridColumns,
-  changeGridColumns,
   selectedMovieId,
   selectedIdSet,
   isScanning,
@@ -53,21 +60,46 @@ export function LibraryPage({
   handleTileClick,
   toggleSelected,
   setContextMenu,
-  openScanOptions,
-  selectAllMode,
+  onOpenDetails,
   gentleUnlocked,
-  selectMissingPosterTitles,
-  handleRefreshSelectedPosters,
   handleBatchMove,
+  onMoveIds,
+  onMoveIdsToFolder,
   onRemoveMovies,
-  onRemoveNoPosterNonAv,
   loadMoreMovies,
   PAGE_SIZE,
   onPlayMovie,
   movieLabelFields,
+  density,
+  groupCopies,
+  actressIndex,
+  onOpenActress,
 }: LibraryPageProps) {
-  const [groupCopies, setGroupCopies] = useState(true);
-  const posterMovies = distinctPosterMovies(sortedMovies.filter(movie => gentleUnlocked || movie.libraryMode !== "gentle"), groupCopies);
+  const { uiLanguage } = useUiPreferences();
+  const tr = (key: string, values?: Record<string, string | number>) => {
+    let value = t(key, uiLanguage);
+    for (const [name, replacement] of Object.entries(values ?? {})) value = value.replaceAll(`{${name}}`, String(replacement));
+    return value;
+  };
+  const selectedIds = [...selectedIdSet];
+  const posterMovies = distinctPosterMovies(
+    sortedMovies.filter((movie) => gentleUnlocked || movie.libraryMode !== "gentle"),
+    groupCopies,
+  );
+
+  // Dragging a tile carries the whole selection (or just that tile if it is
+  // not selected) so the drop panel can act on the dragged ids.
+  const handleTileDragStart = (movie: MovieRecord, event: React.DragEvent) => {
+    const ids = selectedIdSet.has(movie.id) ? selectedIds : [movie.id];
+    try {
+      event.dataTransfer.setData("application/x-mla-movie-ids", JSON.stringify(ids));
+      event.dataTransfer.setData("text/plain", movie.title);
+      event.dataTransfer.effectAllowed = "move";
+    } catch {
+      /* dataTransfer can be unavailable for synthetic events */
+    }
+    window.dispatchEvent(new CustomEvent("mla-tiles-drag", { detail: ids.length }));
+  };
   const hasMoreMovies = movies.length < movieTotalCount;
   const loadMoreRef = useRef(loadMoreMovies);
   loadMoreRef.current = loadMoreMovies;
@@ -114,162 +146,127 @@ export function LibraryPage({
   return (
     <section className="page library-page">
       <div className="panel">
-        <div className="panel-header">
-          <div>
-            <p className="eyebrow">Library management</p>
-            <h3>
-              Your library
-              {movieTotalCount > 0 && (
-                <span className="movie-count-badge"> — {movieTotalCount.toLocaleString()} movies</span>
-              )}
-            </h3>
-          </div>
-          <LibraryModeSwitch gentleUnlocked={gentleUnlocked}/>
-          <div className="inline-actions">
-            <div className="toolbar-group" role="group" aria-label="View options">
-              <button className="ghost-button" type="button" aria-pressed={groupCopies} onClick={() => setGroupCopies(value => !value)}>{groupCopies ? "Show duplicate copies" : "Hide duplicate copies"}</button>
-              <div className="columns-control">
-                <span>Sort</span>
-                <select
-                  className="filter-select"
-                  value={sortMode}
-                  onChange={(e) => setSortMode(e.target.value as SortMode)}
-                >
-                  {Object.entries(SORT_LABELS).map(([value, label]) => (
-                    <option key={value} value={value}>{label}</option>
-                  ))}
-                </select>
-              </div>
-              <div className="zoom-control">
-                <button
-                  className="zoom-btn"
-                  disabled={gridColumns <= 3}
-                  onClick={() => changeGridColumns(gridColumns - 1)}
-                  title="Zoom in"
-                  type="button"
-                >
-                  +
-                </button>
-                <span className="zoom-pct">{Math.round(300 / gridColumns)}%</span>
-                <button
-                  className="zoom-btn"
-                  disabled={gridColumns >= 8}
-                  onClick={() => changeGridColumns(gridColumns + 1)}
-                  title="Zoom out"
-                  type="button"
-                >
-                  −
-                </button>
-              </div>
-            </div>
-            {onRemoveMovies && (
-              <div className="toolbar-group" role="group" aria-label="Remove selected">
-                <button className="ghost-button danger" type="button" disabled={isScanning || selectedIdSet.size === 0} onClick={() => void onRemoveMovies([...selectedIdSet], "library")}>Remove selected from library…</button>
-                <button className="ghost-button danger" type="button" disabled={isScanning || selectedIdSet.size === 0} onClick={() => void onRemoveMovies([...selectedIdSet], "trash")}>Delete selected ({selectedIdSet.size})…</button>
-                <button className="ghost-button danger" type="button" disabled={isScanning || selectedIdSet.size === 0} onClick={() => void onRemoveMovies([...selectedIdSet], "delete-permanently")} title="Permanently delete the selected video files. This cannot be undone.">Delete selected permanently…</button>
-              </div>
-            )}
-            {onRemoveNoPosterNonAv && <button className="ghost-button" type="button" disabled={isScanning} onClick={() => void onRemoveNoPosterNonAv()} title="Remove library entries that have no poster and no JAV-style ID. Files on disk are kept.">Remove non-AV without posters…</button>}
-            <div className="toolbar-group" role="group" aria-label="Scan library">
-              <button
-                className="secondary-button"
-                disabled={isScanning}
-                onClick={() => openScanOptions("normal")}
-                type="button"
-              >
-                <span className="mode-icon mode-icon-normal" aria-hidden="true" /> Scan normal media folder
-              </button>
-              <button
-                className="secondary-button"
-                disabled={isScanning}
-                onClick={() => openScanOptions("gentle")}
-                type="button"
-              >
-                <span className="mode-icon mode-icon-gentle" aria-hidden="true" /> Scan gentle media folder
-              </button>
-            </div>
-            <div className="toolbar-group" role="group" aria-label="Select">
-              <button className="ghost-button" disabled={isScanning} type="button" onClick={() => void selectAllMode("normal")}>
-                <span className="mode-icon mode-icon-normal" aria-hidden="true" /> Select all Normal
-              </button>
-              <button className="ghost-button" disabled={isScanning || !gentleUnlocked} title={gentleUnlocked ? "Select every Gentle video, including unloaded pages" : "Unlock Gentle mode to select its videos"} type="button" onClick={() => void selectAllMode("gentle")}>
-                <span className="mode-icon mode-icon-gentle" aria-hidden="true" /> Select all Gentle
-              </button>
-              <button
-                className="ghost-button"
-                disabled={isScanning}
-                onClick={selectMissingPosterTitles}
-                type="button"
-              >
-                Select missing posters
-              </button>
-            </div>
-            <div className="toolbar-group" role="group" aria-label="Selected titles">
-              <button
-                className="ghost-button"
-                disabled={isScanning || selectedIdSet.size === 0}
-                onClick={() => void handleRefreshSelectedPosters()}
-                type="button"
-              >
-                Regenerate selected posters
-              </button>
-              <button
-                className="ghost-button"
-                disabled={isScanning || selectedIdSet.size === 0}
-                onClick={() => void handleBatchMove("normal")}
-                type="button"
-              >
-                Move selected to Normal…
-              </button>
-              <button
-                className="ghost-button"
-                disabled={isScanning || selectedIdSet.size === 0 || !gentleUnlocked}
-                onClick={() => void handleBatchMove("gentle")}
-                type="button"
-              >
-                Move selected to Gentle…
-              </button>
-            </div>
-          </div>
+        <div className="panel-header library-panel-header">
+          <LibraryModeSwitch gentleUnlocked={gentleUnlocked} />
         </div>
 
-        <LibraryCounts gentleUnlocked={gentleUnlocked} loaded={movies.length} shown={posterMovies.length} matched={movieTotalCount} grouped={groupCopies} />
+        <LibraryCounts
+          gentleUnlocked={gentleUnlocked}
+          loaded={movies.length}
+          shown={posterMovies.length}
+          matched={movieTotalCount}
+          grouped={groupCopies}
+        />
+
         <div
-          className="movie-grid"
+          className={`movie-grid movie-grid-${density}`}
+          data-density={density}
           onMouseDown={handleGridMouseDown}
           ref={gridRef}
-          style={{ "--cols": gridColumns, marginTop: "1rem" } as React.CSSProperties}
+          style={{ "--cols": gridColumns, marginTop: "0.55rem" } as React.CSSProperties}
         >
-          {posterMovies.map((movie) => (
-            <MovieTile
-              key={movie.id}
-              movie={movie}
-              labelFields={movieLabelFields}
-              isActive={movie.id === selectedMovieId}
-              isSelected={selectedIdSet.has(movie.id)}
-              showCheckbox
-              onContextMenu={(e) => {
-                e.preventDefault();
-                setContextMenu({ movie, x: e.clientX, y: e.clientY });
-              }}
-              onClick={(event) => handleTileClick(movie, event)}
-              onToggleSelect={() => toggleSelected(movie.id)}
-              onPlay={() => onPlayMovie(movie)}
-            />
-          ))}
+          {posterMovies.map((movie) =>
+            density === "icons" ? (
+              <MovieIconTile
+                key={movie.id}
+                actressIndex={actressIndex}
+                isActive={movie.id === selectedMovieId}
+                isSelected={selectedIdSet.has(movie.id)}
+                labelFields={movieLabelFields}
+                movie={movie}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  setContextMenu({ movie, x: e.clientX, y: e.clientY });
+                }}
+                onClick={(event) => handleTileClick(movie, event)}
+                onOpenActress={onOpenActress}
+                onOpenDetails={() => onOpenDetails(movie.id)}
+                onPlay={() => onPlayMovie(movie)}
+                onDragStartMovie={handleTileDragStart}
+                onToggleSelect={() => toggleSelected(movie.id)}
+                showCheckbox
+              />
+            ) : (
+              <MovieTile
+                key={movie.id}
+                movie={movie}
+                faces={actressIndex ? facesForMovie(actressIndex, movie) : undefined}
+                labelFields={movieLabelFields}
+                isActive={movie.id === selectedMovieId}
+                isSelected={selectedIdSet.has(movie.id)}
+                showCheckbox
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  setContextMenu({ movie, x: e.clientX, y: e.clientY });
+                }}
+                onClick={(event) => handleTileClick(movie, event)}
+                onOpenActress={onOpenActress}
+                onToggleSelect={() => toggleSelected(movie.id)}
+                onPlay={() => onPlayMovie(movie)}
+                onDragStartMovie={handleTileDragStart}
+              />
+            ),
+          )}
         </div>
         {hasMoreMovies && (
           <div className="load-more-bar" ref={loadMoreBarRef}>
-            <span className="load-more-count">{movies.length} of {movieTotalCount} movies</span>
+            <span className="load-more-count">{tr("library.loadCount", { loaded: movies.length, total: movieTotalCount })}</span>
             <button
               className="ghost-button"
               disabled={loadingMore}
               onClick={() => void loadNextPage()}
               type="button"
             >
-              {loadingMore ? "Loading more…" : loadError ? "Retry loading" : `Load ${Math.min(PAGE_SIZE, movieTotalCount - movies.length)} more`}
+              {loadingMore ? tr("library.loadingMore") : loadError ? tr("library.retryLoading") : tr("library.loadMore", { count: Math.min(PAGE_SIZE, movieTotalCount - movies.length) })}
             </button>
           </div>
+        )}
+
+        {selectedIdSet.size > 0 && (
+          <div className="library-selection-bar" role="group" aria-label={tr("library.selectionActions")}>
+            <span className="library-selection-count">{tr("library.selected", { count: selectedIdSet.size })}</span>
+            {onRemoveMovies && (
+              <>
+                <button className="ghost-button danger" type="button" disabled={isScanning} onClick={() => void onRemoveMovies([...selectedIdSet], "library")}>{tr("library.removeSelected")}</button>
+                <button className="ghost-button danger" type="button" disabled={isScanning} onClick={() => void onRemoveMovies([...selectedIdSet], "trash")}>{tr("library.deleteSelected", { count: selectedIdSet.size })}</button>
+                <button className="ghost-button danger" type="button" disabled={isScanning} onClick={() => void onRemoveMovies([...selectedIdSet], "delete-permanently")} title={tr("library.permanentWarning")}>{tr("library.deletePermanently")}</button>
+              </>
+            )}
+            {onMoveIdsToFolder && (
+              <button
+                className="ghost-button"
+                disabled={isScanning}
+                onClick={() => void onMoveIdsToFolder([...selectedIdSet])}
+                title={tr("library.moveFolderHelp")}
+                type="button"
+              >
+                {tr("library.moveFolder")}
+              </button>
+            )}
+            <button className="ghost-button" disabled={isScanning} onClick={() => void handleBatchMove("normal")} type="button">
+              {tr("library.moveNormal")}
+            </button>
+            <button
+              className="ghost-button"
+              disabled={isScanning || !gentleUnlocked}
+              onClick={() => void handleBatchMove("gentle")}
+              title={gentleUnlocked ? tr("library.moveGentleTitle") : tr("library.unlockGentle")}
+              type="button"
+            >
+              {tr("library.moveGentle")}
+            </button>
+          </div>
+        )}
+
+        {onMoveIds && onMoveIdsToFolder && onRemoveMovies && (
+          <LibraryDropPanel
+            selectedIds={selectedIds}
+            gentleUnlocked={gentleUnlocked}
+            isScanning={isScanning}
+            onMoveIds={onMoveIds}
+            onMoveIdsToFolder={onMoveIdsToFolder}
+            onRemoveIds={(ids) => onRemoveMovies(ids, "library")}
+          />
         )}
       </div>
     </section>

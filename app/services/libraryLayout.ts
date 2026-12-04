@@ -3,9 +3,11 @@ import path from "node:path";
 import type { LibraryMode, OrganizationSettings } from "../shared/contracts";
 import {
   DEFAULT_ORGANIZATION_SETTINGS,
+  ORGANIZATION_SENTINELS,
   renderOrganizationFileTemplate,
   renderOrganizationPathTemplate,
-  resolveOrganizationTemplateValues
+  resolveOrganizationTemplateValues,
+  sanitizeFilesystemSegment
 } from "../shared/organizationTemplates";
 
 interface LibraryLayoutParams {
@@ -42,9 +44,16 @@ export function buildMovieBaseName(params: LibraryLayoutParams): string {
   });
   const fallback = params.videoId || params.title || "Untitled";
 
-  return renderOrganizationFileTemplate(
+  const rendered = renderOrganizationFileTemplate(
     settings.fileNameTemplate,
     values,
+    fallback,
+    params.resolveLongPath ? 48 : 120
+  );
+
+  // Never let a placeholder label become a real filename.
+  return sanitizeFilesystemSegment(
+    rendered,
     fallback,
     params.resolveLongPath ? 48 : 120
   );
@@ -81,7 +90,13 @@ export function buildLibraryTargetDirectory(
   const firstActress = params.actresses && params.actresses.length > 0 ? params.actresses[0] : null;
   if (firstActress) {
     const sanitized = firstActress.replace(/[\\/:*?"<>|]/g, "-").trim();
-    const actressSegment = sanitized || "Unknown Actress";
+    // A missing actress must not create a literal `Unknown Actress` folder:
+    // fall back to the movie's own name so the file stays discoverable.
+    const actressSegment = sanitizeFilesystemSegment(
+      sanitized,
+      defaultMovieName,
+      params.resolveLongPath ? 40 : 80
+    );
     return assertPathWithinRoot(
       root,
       path.join(root, actressSegment, ...segments)

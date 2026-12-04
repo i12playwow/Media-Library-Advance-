@@ -1,4 +1,8 @@
+import { useEffect } from "react";
 import type { MovieRecord } from "../../../shared/contracts";
+import { resolveMovieTitle } from "../../../shared/titleLanguage";
+import { t } from "../../../shared/uiStrings";
+import { useUiPreferences } from "../hooks/useUiPreferences";
 
 interface ContextMenuState {
   movie: MovieRecord;
@@ -12,6 +16,8 @@ interface ContextMenuProps {
   onClose: () => void;
   onOpenInPlayer: () => void;
   onOpenExternal: () => void;
+  onOpenWithEmby: () => void;
+  onOpenWithKodi: () => void;
   onShowInFolder: () => void;
   onRefreshPoster: () => void;
   onMove: () => void;
@@ -35,6 +41,8 @@ export function ContextMenu({
   onClose,
   onOpenInPlayer,
   onOpenExternal,
+  onOpenWithEmby,
+  onOpenWithKodi,
   onShowInFolder,
   onRefreshPoster,
   onMove,
@@ -52,6 +60,21 @@ export function ContextMenu({
   onEditDisplayName,
 }: ContextMenuProps) {
   const { movie, x, y } = contextMenu;
+  const { titleLanguage, uiLanguage } = useUiPreferences();
+  const tr = (key: string, values?: Record<string, string | number>) => {
+    let value = t(key, uiLanguage);
+    for (const [name, replacement] of Object.entries(values ?? {})) value = value.replaceAll(`{${name}}`, String(replacement));
+    return value;
+  };
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        onClose();
+      }
+    };
+    document.addEventListener("keydown", onKeyDown, true);
+    return () => document.removeEventListener("keydown", onKeyDown, true);
+  }, [onClose]);
   return (
     <div
       className="ctx-backdrop"
@@ -68,67 +91,77 @@ export function ContextMenu({
         onClick={(e) => e.stopPropagation()}
       >
         <li className="ctx-header">
-          <span className="ctx-eyebrow">Movie</span>
-          <strong className="ctx-title">{movie.title}</strong>
+          <span className="ctx-eyebrow">{tr("context.movie")}</span>
+          <strong className="ctx-title">{resolveMovieTitle(movie, titleLanguage)}</strong>
           <span className="ctx-subtitle">
-            {movie.videoId ?? "No DVD ID"} · {movie.libraryMode} · {movie.year ?? "Unknown year"}
+            {movie.videoId ?? tr("context.noDvdId")} · {movie.libraryMode} · {movie.year ?? tr("context.unknownYear")}
           </span>
         </li>
         <li className="ctx-sep" />
         <li>
           <button className="ctx-item" onClick={onOpenInPlayer} type="button">
-            Open in built-in player
+            {tr("context.openPlayer")}
           </button>
         </li>
         <li>
           <button className="ctx-item" onClick={onOpenExternal} type="button">
-            Play with external app
+            {tr("context.externalPlayer")}
+          </button>
+        </li>
+        <li>
+          <button className="ctx-item" onClick={onOpenWithEmby} type="button">
+            {tr("context.playEmby")}
+          </button>
+        </li>
+        <li>
+          <button className="ctx-item" onClick={onOpenWithKodi} type="button">
+            {tr("context.playKodi")}
           </button>
         </li>
         <li>
           <button className="ctx-item" onClick={onShowInFolder} type="button">
-            Show in File Explorer
+            {tr("context.showFolder")}
           </button>
         </li>
         <li className="ctx-sep" />
         <li>
           <button className="ctx-item" onClick={onRefreshPoster} type="button">
-            Regenerate poster
+            {tr("context.regeneratePoster")}
           </button>
         </li>
         <li className="ctx-sep" />
         <li>
           <button className="ctx-item" onClick={onMove} type="button">
-            Move to {movie.libraryMode === "normal" ? "Gentle Mode" : "Normal Mode"}…
+            {tr(movie.libraryMode === "normal" ? "context.moveGentle" : "context.moveNormal")}
           </button>
         </li>
         <li className="ctx-sep" />
         <li>
           <button className="ctx-item" onClick={onToggleSelect} type="button">
-            {isSelected ? "Deselect" : "Select"}
+            {tr(isSelected ? "context.deselect" : "context.select")}
           </button>
         </li>
         <li className="ctx-sep" />
         <li>
           <button className="ctx-item" onClick={onCopyPath} type="button">
-            Copy file path
+            {tr("context.copyPath")}
           </button>
         </li>
         {movie.videoId && onCopyVideoId && (
           <li>
             <button className="ctx-item" onClick={onCopyVideoId} type="button">
-              Copy DVD ID
+              {tr("context.copyDvdId")}
             </button>
           </li>
         )}
-        {onAutoRename && <li><button className="ctx-item" type="button" onClick={onAutoRename}>Auto-rename from JAVDatabase…</button></li>}
-        {onEditDisplayName && <li><button className="ctx-item" type="button" onClick={onEditDisplayName}>Edit display name…</button></li>}
-        {onRenameFile && <li><button className="ctx-item" type="button" onClick={onRenameFile}>Rename video file…</button></li>}
-        {onRenameAndMove && <li><button className="ctx-item" type="button" onClick={onRenameAndMove}>Rename and move video…</button></li>}
-        {onRemoveLibrary && <li><button className="ctx-item" type="button" onClick={onRemoveLibrary}>Remove from library…</button></li>}
-        {onTrashFile && <li><button className="ctx-item" type="button" onClick={onTrashFile}>Delete video file…</button></li>}
-        {onDeletePermanently && <li><button className="ctx-item ctx-item-danger" type="button" onClick={onDeletePermanently}>Delete video file permanently…</button></li>}
-        {onTrashSelection && <li><button className="ctx-item" type="button" onClick={onTrashSelection}>Delete {selectedCount} selected video files…</button></li>}
+        {onAutoRename && <li><button className="ctx-item" type="button" onClick={onAutoRename}>{tr("context.renameMetadata")}</button></li>}
+        {onEditDisplayName && <li><button className="ctx-item" type="button" onClick={onEditDisplayName}>{tr("context.editDisplayName")}</button></li>}
+        {onRenameFile && <li><button className="ctx-item" type="button" onClick={onRenameFile}>{tr("context.renameFile")}</button></li>}
+        {onRenameAndMove && <li><button className="ctx-item" type="button" onClick={onRenameAndMove}>{tr("context.renameAndMove")}</button></li>}
+        {onRemoveLibrary && <li><button className="ctx-item" type="button" onClick={onRemoveLibrary}>{tr("context.removeLibrary")}</button></li>}
+        {onTrashFile && <li><button className="ctx-item" type="button" onClick={onTrashFile}>{tr("context.deleteFile")}</button></li>}
+        {onDeletePermanently && <li><button className="ctx-item ctx-item-danger" type="button" onClick={onDeletePermanently}>{tr("context.deletePermanent")}</button></li>}
+        {onTrashSelection && <li><button className="ctx-item" type="button" onClick={onTrashSelection}>{tr("context.deleteSelection", { count: selectedCount ?? 0 })}</button></li>}
       </ul>
     </div>
   );

@@ -21,11 +21,11 @@ test("Subtitle search is auto-filled with the detected DVD ID and stays editable
 
     // Wait for the topbar (and the loaded shortcut config behind it) before
     // pressing the toggle — pressing too early races the app's bootstrap IPC.
-    await expect(page.getByText("Gentle off · Ctrl+Alt+D")).toBeVisible();
+    await expect(page.getByLabel("Gentle off")).toBeVisible();
 
     // Gentle must be unlocked before the gentle-library title is listable.
     await toggleGentle(page);
-    await expect(page.getByText("Gentle on · Ctrl+Alt+D")).toBeVisible();
+    await expect(page.getByLabel("Gentle on")).toBeVisible();
 
     await page.getByRole("button", { name: "Library", exact: true }).click();
     const tile = page.locator(".movie-tile").filter({ hasText: "Zeta Feature" }).first();

@@ -61,9 +61,10 @@ skip this table, the lint sends you back here.
 | `setMovieDisplayName` | `UPDATE movies SET display_name, updated_at` | none | per-video display-name override; a blank name is stored as `NULL` so the tile falls back to the original title |
 | `setMovieTitles` | `UPDATE movies SET title_en, title_zh, updated_at` | none | optional bilingual titles (English/Chinese) shown per the Settings title-language preference; a blank value is stored as `NULL` and resolution always falls back to the original metadata title |
 | `sweepMissingMovies` | `SELECT * FROM movies` (stat pass) + `UPDATE movies SET source_missing = ?, updated_at` per changed row, one transaction | none (the flag is a filter, not searched text) | the missing-file sweep: fresh-stats every source path, persists the outcome into `source_missing`, and re-syncs the search index if any write path drifted |
+| `importSnapshot` | `DELETE FROM subtitles WHERE movie_id IN (SELECT id FROM movies WHERE library_mode = 'normal')` + `DELETE FROM movies WHERE library_mode = 'normal'` (scope `normal`), or `DELETE FROM subtitles` + `DELETE FROM movies` (scope `all`), then `INSERT OR REPLACE INTO movies …` per snapshot row, one transaction | all five: every column is rewritten from the snapshot | the small-backup restore; the delete is narrowed by `replaceScope` so a snapshot taken in a locked session (Normal rows only) cannot delete the Gentle half of the catalog, and `rebuildFtsIndexNow()` re-syncs search afterwards |
 
-That is the complete set: eight methods, one insert, six updates, one
-delete-pair. The remaining `UPDATE`/`DELETE` statements in database.ts touch
+That is the complete set: nine methods, two inserts, six updates, two
+delete-pairs. The remaining `UPDATE`/`DELETE` statements in database.ts touch
 other tables (`subtitles`, `settings`, `actress_*`) and are out of this
 table's scope — the lint keys on `movies`-table statements specifically.
 Both tables also pin each listed method's complete string-literal
@@ -92,10 +93,12 @@ and how it relates to search.
 | `relinkMovieSourcePath` | `SELECT source_path, folder_path FROM movies WHERE id = ?` + the FTS maintenance reads (rowid fetch, count probe, drift-join) | `source_path`, `folder_path` fetched, not searched text | absorbs the private FTS helpers (`ftsIndexMovie`, `ftsUnindexMovieRowid`, `setupFtsSearch`, `ensureFtsIndexIntegrity`) because the lint's unit scanner folds `private` members into the preceding visible unit |
 | `rebuildFtsIndexNow` | `INSERT INTO movie_search(rowid, search_text) SELECT rowid, ${FTS_TEXT_SQL} FROM movies` | all five, via the indexed text expression | full re-index; `DELETE FROM movie_search` (the index, not `movies`) precedes it |
 | `getFtsHealth` | `SELECT COUNT(*) AS c FROM movies` | none | Settings health readout; pairs with a `movie_search` COUNT probe |
+| `listMoviesNeedingVideoIdRepair` | `SELECT id, source_path AS sourcePath, title, video_id AS videoId FROM movies WHERE video_id IS NULL OR TRIM(video_id) = '' OR UPPER(TRIM(video_id)) = 'DVD-ID' LIMIT ?` | none by clause; selects every row whose stored code is absent or a legacy placeholder | startup repair pass; each row is re-derived from its path with `extractVideoIdFromPath`, so the query stays a plain bounded scan |
+| `exportSnapshot` | `SELECT * FROM movies` + `SELECT key, value FROM settings` + the actress tables | all five, read wholesale as raw rows | the small-backup export: one full fetch of the catalog, with inline `data:` poster payloads dropped and the scan-bookkeeping settings skipped before the file is written |
 
-That is the complete set: thirteen readers — the shared clause builder, three
-clause-builder callers, five single-purpose lookups, the sweep pair, and the
-three index-maintenance readers. `deleteMovie` also contains the string
+That is the complete set: fifteen readers — the shared clause builder, three
+clause-builder callers, six single-purpose lookups, the sweep pair, the
+three index-maintenance readers, and the snapshot export. `deleteMovie` also contains the string
 `FROM movies` (its rowid fetch) plus a `DELETE FROM movies` — the delete is a
 write-path row; the rowid fetch is registered on the write row's fragments.
 Any new `FROM movies` or `JOIN movies` statement in database.ts — class

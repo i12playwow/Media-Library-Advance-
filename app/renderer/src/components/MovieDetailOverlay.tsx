@@ -129,7 +129,7 @@ export function MovieDetailOverlay({
             <p className="eyebrow">{movie.videoId || "No movie code"}</p>
             <h3 id="movie-detail-title">{headline}</h3>
           </div>
-          <button aria-label="Close full panel" className="ghost-button" onClick={onClose} ref={closeRef} type="button">
+          <button aria-label={t("detail.closeFull", uiLanguage)} className="ghost-button" onClick={onClose} ref={closeRef} type="button">
             ✕ Close
           </button>
         </header>
@@ -141,7 +141,7 @@ export function MovieDetailOverlay({
               <span className={`mode-icon mode-icon-${movie.libraryMode}`} aria-hidden="true" />
               {movie.libraryMode === "gentle" ? "Gentle" : "Normal"}
             </span>
-            {movie.sourceMissing && <span className="movie-detail-warning">File is missing on disk</span>}
+            {movie.sourceMissing && <span className="movie-detail-warning">{t("detail.fileMissing", uiLanguage)}</span>}
           </div>
 
           <div className="movie-detail-meta">
@@ -155,7 +155,7 @@ export function MovieDetailOverlay({
                 ))}
               </dl>
             ) : (
-              <p className="subtle">No metadata fields are enabled in Settings. The title still identifies this movie.</p>
+              <p className="subtle">{t("detail.noFieldsEnabled", uiLanguage)}</p>
             )}
 
             <div className="movie-detail-titles">
@@ -198,7 +198,7 @@ export function MovieDetailOverlay({
             </div>
 
             <div className="movie-detail-cast">
-              <h4>Actresses</h4>
+              <h4>{t("detail.actresses", uiLanguage)}</h4>
               {faces.length > 0 ? (
                 <>
                   <ActressBadgeRow faces={faces} max={faces.length} onOpenActress={onOpenActress} size="md" />
@@ -217,12 +217,12 @@ export function MovieDetailOverlay({
                   </div>
                 </>
               ) : (
-                <p className="subtle">No actress profile is linked to this movie yet.</p>
+                <p className="subtle">{t("detail.noActressLinked", uiLanguage)}</p>
               )}
             </div>
 
             <div className="movie-detail-subs">
-              <h4>Subtitles</h4>
+              <h4>{t("detail.subtitles", uiLanguage)}</h4>
               {movie.subtitles.length > 0 ? (
                 <ul>
                   {movie.subtitles.map((subtitle) => (
@@ -238,7 +238,7 @@ export function MovieDetailOverlay({
             </div>
 
             <div className="movie-detail-path">
-              <h4>{showPath ? "Folder" : "Source file"}</h4>
+              <h4>{showPath ? t("detail.folder", uiLanguage) : t("detail.sourceFile", uiLanguage)}</h4>
               <code title={movie.sourcePath}>{showPath ? folderPath : movie.sourcePath}</code>
             </div>
           </div>
@@ -263,7 +263,7 @@ export function MovieDetailOverlay({
               className="ghost-button"
               disabled={isScanning || (movie.libraryMode === "normal" ? !gentleUnlocked : false)}
               onClick={() => onMoveToMode(movie.id, movie.libraryMode === "normal" ? "gentle" : "normal")}
-              title={movie.libraryMode === "normal" ? "Move this movie into the Gentle library" : "Move this movie back to Normal"}
+              title={t(movie.libraryMode === "normal" ? "detail.moveToGentleTitle" : "detail.moveToNormalTitle", uiLanguage)}
               type="button"
             >
               Move to {movie.libraryMode === "normal" ? "Gentle" : "Normal"}…

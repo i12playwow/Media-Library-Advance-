@@ -1,4 +1,5 @@
 import type { DuplicateGroup } from "../../../shared/contracts";
+import { useUiPreferences } from "../hooks/useUiPreferences";
 
 interface DuplicateResolutionModalProps {
   duplicateGroups: DuplicateGroup[];
@@ -17,18 +18,22 @@ export function DuplicateResolutionModal({
   onResolveAll,
   onSkipAll,
 }: DuplicateResolutionModalProps) {
+  const { uiLanguage } = useUiPreferences();
+  const chinese = uiLanguage === "zh";
   return (
     <div className="dup-modal-overlay">
       <div className="dup-modal">
         <div className="dup-modal-header">
           <div>
-            <p className="eyebrow">Duplicates found</p>
+            <p className="eyebrow">{chinese ? "发现重复文件" : "Duplicates found"}</p>
             <h3>
-              {duplicateGroups.length} group{duplicateGroups.length !== 1 ? "s" : ""} need your decision
+              {chinese
+                ? `${duplicateGroups.length} 组重复文件需要您决定`
+                : `${duplicateGroups.length} group${duplicateGroups.length !== 1 ? "s" : ""} need your decision`}
             </h3>
           </div>
           <button className="ghost-button" onClick={onSkipAll} type="button">
-            ✕ Skip all
+            ✕ {chinese ? "全部跳过" : "Skip all"}
           </button>
         </div>
 
@@ -60,7 +65,7 @@ export function DuplicateResolutionModal({
                           <span className="dup-file-meta">
                             {file.resolution} · {(file.fileSize / 1024 / 1024).toFixed(0)} MB
                             {file.autoSelected && (
-                              <span className="dup-badge">auto-picked</span>
+                              <span className="dup-badge">{chinese ? "自动选择" : "auto-picked"}</span>
                             )}
                           </span>
                           <span className="dup-file-path">{file.path}</span>
@@ -74,8 +79,9 @@ export function DuplicateResolutionModal({
                 onClick={() => onResolveGroup(group.key)}
                 type="button"
               >
-                ✓ Keep selected · delete {group.files.length - 1} other
-                {group.files.length - 1 !== 1 ? "s" : ""}
+                ✓ {chinese
+                  ? `保留所选文件 · 删除其余 ${group.files.length - 1} 个文件`
+                  : `Keep selected · delete ${group.files.length - 1} other${group.files.length - 1 !== 1 ? "s" : ""}`}
               </button>
             </div>
           ))}
@@ -84,7 +90,7 @@ export function DuplicateResolutionModal({
         {duplicateGroups.length > 1 && (
           <div className="dup-modal-footer">
             <button className="primary-button" onClick={onResolveAll} type="button">
-              ✓ Resolve all {duplicateGroups.length} groups
+              ✓ {chinese ? `处理全部 ${duplicateGroups.length} 组` : `Resolve all ${duplicateGroups.length} groups`}
             </button>
           </div>
         )}

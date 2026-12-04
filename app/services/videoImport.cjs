@@ -3,7 +3,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { randomUUID } = require('node:crypto');
-function run(binary, args, { timeout = 60000, cancelToken } = {}) {
+function run(binary, args, { timeout = 20000, cancelToken } = {}) {
   return new Promise((resolve, reject) => {
     if (cancelToken?.cancelled) return reject(new Error('Scan cancelled'));
     const child = spawn(binary, args, { windowsHide: true, stdio: ['ignore','ignore','pipe'] });
@@ -16,7 +16,7 @@ function run(binary, args, { timeout = 60000, cancelToken } = {}) {
     child.once('close', code => done(code === 0 && !failure ? null : new Error(failure || stderr || 'Video processing failed')));
   });
 }
-async function validateCompleteVideo(file, { cancelToken, stabilityMs = 1000, allowTemporary = false } = {}) {
+async function validateCompleteVideo(file, { cancelToken, stabilityMs = 1000, allowTemporary = false, skipPortrait = false } = {}) {
   try {
     if (!allowTemporary && /\.(?:part|partial|tmp|crdownload|download|!qb)(?:\.|$)|\.mla-converting-/i.test(file)) throw Error('Temporary or incomplete download filename');
     for (const marker of [file+'.aria2',file+'.part',file+'.crdownload',file+'.!qB']) {
@@ -30,13 +30,19 @@ async function validateCompleteVideo(file, { cancelToken, stabilityMs = 1000, al
     const media = require('./ffmpegService');
     const probe = await media.probeVideoFile(file);
     if (!probe.valid) throw Error(probe.reason || 'Unreadable video');
-    const binary = media.resolveFfmpegPaths().ffmpeg;
-    for (const seek of [0, Math.max(0, probe.durationSeconds - 3)]) {
-      await run(binary, ['-v','error','-xerror','-ss',String(seek),'-i',file,'-t','3','-map','0:v:0','-map','0:a?','-f','null','-'], { cancelToken });
+    // Reject portrait videos before the decode pass: there is no point
+    // spending time validating a file that will not be imported. Unknown
+    // dimensions are never treated as portrait, so a failed probe cannot
+    // silently drop a landscape video.
+    if (skipPortrait && require('./portraitVideo.cjs').isPortrait(probe.width, probe.height)) {
+      return { ok: false, status: 'portrait', reason: `Portrait video (${probe.width}x${probe.height}) — skipped` };
     }
+    // One short decode confirms the container can actually be read. The old
+    // start-and-end pass decoded every import twice and dominated scan time.
+    await run(media.resolveFfmpegPaths().ffmpeg, ['-v','error','-xerror','-ss','0','-i',file,'-t','1','-map','0:v:0','-an','-f','null','-'], { cancelToken });
     const last = await fs.stat(file);
     if (last.size !== after.size || last.mtimeMs !== after.mtimeMs) throw Error('Video changed during validation');
-    return { ok: true, durationSeconds: probe.durationSeconds };
+    return { ok: true, durationSeconds: probe.durationSeconds, width: probe.width, height: probe.height };
   } catch (error) { return { ok: false, status: 'incomplete', reason: error.message }; }
 }
 async function convertVideoToMp4(source, target, { cancelToken } = {}) {

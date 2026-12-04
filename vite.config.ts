@@ -27,7 +27,7 @@ export default defineConfig({
   },
   build: {
     outDir: path.resolve(__dirname, "dist/renderer"),
-    emptyOutDir: false,
+    emptyOutDir: true,
     cssMinify: false
   },
   test: {

@@ -148,6 +148,9 @@ describe("DatabaseClient integration", () => {
         normal: 2,
         gentle: 0,
       });
+      expect(client.listMovies({ includeGentle: false, limit: 1, offset: 0 })).toHaveLength(1);
+      expect(client.listMovies({ includeGentle: false, limit: 1, offset: 1 })).toHaveLength(1);
+      expect(client.listMovies({ includeGentle: false, limit: 1, offset: 2 })).toHaveLength(0);
 
       // Gentle unlocked: the split adds up and the total equals countMovies.
       const unlocked = client.countMoviesByMode({ includeGentle: true });

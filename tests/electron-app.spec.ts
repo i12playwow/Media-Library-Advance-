@@ -26,9 +26,9 @@ test("Electron app smoke flow covers library, gentle toggle, player, and theme p
     await expect(page.locator(".movie-tile").filter({ hasText: "Gentle Feature" })).toHaveCount(0);
 
     // Gentle starts locked; the Ctrl+Alt+D shortcut toggles it for this session.
-    await expect(page.getByText("Gentle off · Ctrl+Alt+D")).toBeVisible();
+    await expect(page.getByLabel("Gentle off")).toBeVisible();
     await toggleGentle(page);
-    await expect(page.getByText("Gentle on · Ctrl+Alt+D")).toBeVisible();
+    await expect(page.getByLabel("Gentle on")).toBeVisible();
     // Unlocking alone is not enough: the library shows one mode at a time
     // (Normal/Gentle switch), so the Gentle view must be selected explicitly.
     await page.getByRole("button", { name: "Gentle library" }).click();
@@ -65,7 +65,7 @@ test("Electron app smoke flow covers library, gentle toggle, player, and theme p
     await page.getByRole("button", { name: "Library", exact: true }).click();
     // Gentle unlock is per-session: a relaunch starts locked again.
     await expect(page.locator(".movie-tile").filter({ hasText: "Gentle Feature" })).toHaveCount(0);
-    await expect(page.getByText("Gentle off · Ctrl+Alt+D")).toBeVisible();
+    await expect(page.getByLabel("Gentle off")).toBeVisible();
   } finally {
     await relaunched.close();
     profile.database.close();

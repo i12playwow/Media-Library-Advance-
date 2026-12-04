@@ -30,12 +30,13 @@ function resolveBinary(candidates: Array<string | null | undefined>, fallbackCom
  return require("./mediaBinary.cjs").resolveWorkingBinary(candidates, fallbackCommand);
 }
 export function resolveFfmpegPaths(): FfmpegPaths {
+  if (cachedFfmpegPaths) return cachedFfmpegPaths;
   const basePath =
     process.env.NODE_ENV === "development"
       ? path.resolve(process.cwd(), "resources/ffmpeg/win32-x64")
       : path.resolve(process.resourcesPath, "ffmpeg/win32-x64");
 
-  return {
+  cachedFfmpegPaths = {
     ffmpeg: resolveBinary(
       [path.join(basePath, "ffmpeg.exe"), ffmpegStatic],
       "ffmpeg"
@@ -45,6 +46,7 @@ export function resolveFfmpegPaths(): FfmpegPaths {
       "ffprobe"
     )
   };
+  return cachedFfmpegPaths;
 }
 
 export async function runFfmpeg(args: string[]): Promise<void> {
@@ -52,7 +54,9 @@ export async function runFfmpeg(args: string[]): Promise<void> {
   await runProcess(ffmpegPaths.ffmpeg, args);
 }
 
-export async function probeVideoFile(filePath: string): Promise<VideoProbeResult> {
+let cachedFfmpegPaths: FfmpegPaths | null = null;
+
+export async function probeVideoFile(filePath: string, timeoutMs = 30000): Promise<VideoProbeResult> {
   const ffmpegPaths = resolveFfmpegPaths();
 
   try {
@@ -64,7 +68,7 @@ export async function probeVideoFile(filePath: string): Promise<VideoProbeResult
       "-show_format",
       "-show_streams",
       filePath
-    ]);
+    ], { timeoutMs });
 
     const payload = JSON.parse(result.stdout) as {
       streams?: Array<{
@@ -140,6 +144,7 @@ async function runProcess(
   args: string[],
   options?: {
     inheritOutput?: boolean;
+    timeoutMs?: number;
   }
 ): Promise<ProcessResult> {
   return new Promise((resolve, reject) => {
@@ -149,6 +154,13 @@ async function runProcess(
       stdio: options?.inheritOutput ? "inherit" : "pipe",
       windowsHide: true
     });
+    let timedOut = false;
+    const timer = options?.timeoutMs
+      ? setTimeout(() => {
+          timedOut = true;
+          processHandle.kill();
+        }, options.timeoutMs)
+      : null;
 
     if (!options?.inheritOutput) {
       processHandle.stdout?.on("data", (chunk: Buffer) => {
@@ -160,8 +172,16 @@ async function runProcess(
       });
     }
 
-    processHandle.once("error", (error) => reject(error));
+    processHandle.once("error", (error) => {
+      if (timer) clearTimeout(timer);
+      reject(error);
+    });
     processHandle.once("exit", (code) => {
+      if (timer) clearTimeout(timer);
+      if (timedOut) {
+        reject(new Error(`${path.basename(command)} timed out after ${options?.timeoutMs}ms.`));
+        return;
+      }
       if (code === 0) {
         resolve({
           stdout: Buffer.concat(stdoutChunks).toString("utf8"),

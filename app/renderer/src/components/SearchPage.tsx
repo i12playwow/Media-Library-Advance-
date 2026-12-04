@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type {
   AppPage,
   MovieRecord,
@@ -8,9 +8,20 @@ import type {
   SubtitleGenerationPreview,
   SubtitleGenerationResult,
   SubtitleModelAvailability,
+  SubgenRuntimeStatus,
   SubtitleModelDownloadProgress,
-  SubtitleModelDownloadResult
+  SubtitleModelDownloadResult,
+  SubtitleTranslationLanguage,
+  SubtitleTranslationProvider,
+  SubtitleTranslationModelStatus,
+  SubtitleTranslationModelDownloadProgress,
+  SubtitleTranslationResult,
+  SubtitleTranslationProgress
 } from "../../../shared/contracts";
+import { SUBTITLE_TRANSLATION_LANGUAGE_LABELS } from "../../../shared/contracts";
+import { resolveMovieTitle } from "../../../shared/titleLanguage";
+import { t } from "../../../shared/uiStrings";
+import { useUiPreferences } from "../hooks/useUiPreferences";
 
 const SUBGEN_OUTPUT_DIRECTORY_KEY = "mla-subgen-output-directory";
 const SUBGEN_OUTPUT_FILENAME_KEY = "mla-subgen-output-filename";
@@ -21,6 +32,8 @@ interface SearchPageProps {
   setSelectedMovieId: (id: string) => void;
   setActivePage: (page: AppPage) => void;
   onSubtitleGenerated: () => Promise<void>;
+  /** False while the panel is cached but hidden; used to release the modal. */
+  active?: boolean;
 }
 
 function formatBytes(value: number | null | undefined): string {
@@ -39,7 +52,13 @@ function formatBytes(value: number | null | undefined): string {
   return `${size.toFixed(size >= 10 || unitIndex === 0 ? 0 : 1)} ${units[unitIndex]}`;
 }
 
-export function SearchPage({ gentleUnlocked = false, movies, setSelectedMovieId, setActivePage, onSubtitleGenerated }: SearchPageProps) {
+export function SearchPage({ gentleUnlocked = false, movies, setSelectedMovieId, setActivePage, onSubtitleGenerated, active }: SearchPageProps) {
+  const { uiLanguage, titleLanguage } = useUiPreferences();
+  const tr = (key: string, values?: Record<string, string | number>) => {
+    let value = t(key, uiLanguage);
+    for (const [name, replacement] of Object.entries(values ?? {})) value = value.replaceAll(`{${name}}`, String(replacement));
+    return value;
+  };
   const desktopApi = window.desktopApi;
   const [selectedMovieId, setSelectedMovieIdLocal] = useState<string>(movies[0]?.id ?? "");
   const [movieQuery, setMovieQuery] = useState("");
@@ -53,17 +72,65 @@ export function SearchPage({ gentleUnlocked = false, movies, setSelectedMovieId,
   const [outputPreview, setOutputPreview] = useState<SubtitleGenerationPreview>({ outputPath: null, message: null });
   const [status, setStatus] = useState<SubtitleGenerationResult | null>(null);
   const [batchMessage, setBatchMessage] = useState<string>("");
+  const [runtimeStatus, setRuntimeStatus] = useState<SubgenRuntimeStatus | null>(null);
+  const [showRuntimePrompt, setShowRuntimePrompt] = useState(false);
   const [modelAvailability, setModelAvailability] = useState<SubtitleModelAvailability | null>(null);
   const [modelDownloadProgress, setModelDownloadProgress] = useState<SubtitleModelDownloadProgress | null>(null);
   const [modelDownloadResult, setModelDownloadResult] = useState<SubtitleModelDownloadResult | null>(null);
   const [showDownloadPrompt, setShowDownloadPrompt] = useState(false);
   const [dismissedDownloadPromptFor, setDismissedDownloadPromptFor] = useState<SubtitleGenerationModel | null>(null);
+  // A dismissal while a download is in flight must survive the download's
+  // result handler; otherwise a slow/failed fetch re-opens the blocking modal.
+  const dismissedDuringDownloadRef = useRef(false);
   const [isCheckingModel, setIsCheckingModel] = useState(false);
   const [isDownloadingModel, setIsDownloadingModel] = useState(false);
   const [isGenerating, setIsGenerating] = useState(false);
+  const [translationTarget, setTranslationTarget] = useState<SubtitleTranslationLanguage>("zh");
+  const [translationProvider, setTranslationProvider] = useState<SubtitleTranslationProvider>("local");
+  const [translationStatus, setTranslationStatus] = useState<SubtitleTranslationModelStatus | null>(null);
+  const [translationModelProgress, setTranslationModelProgress] = useState<SubtitleTranslationModelDownloadProgress | null>(null);
+  const [translationResult, setTranslationResult] = useState<SubtitleTranslationResult | null>(null);
+  const [translationProgress, setTranslationProgress] = useState<SubtitleTranslationProgress | null>(null);
+  const [isTranslating, setIsTranslating] = useState(false);
+  const [isDownloadingTranslationModel, setIsDownloadingTranslationModel] = useState(false);
+  // The shared library list is filtered by the Library page's view mode, so
+  // when Gentle is unlocked Sub-Gen fetches the full allowed list itself —
+  // otherwise its Gentle tab would always look empty.
+  const [unlockedMovies, setUnlockedMovies] = useState<MovieRecord[] | null>(null);
+  useEffect(() => {
+    if (!desktopApi) return;
+    if (!gentleUnlocked) {
+      setUnlockedMovies(null);
+      return;
+    }
+    let cancelled = false;
+    desktopApi.listAllMovies().then((rows) => {
+      if (!cancelled) setUnlockedMovies(rows);
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [desktopApi, gentleUnlocked]);
+  const visibleMovies = unlockedMovies ?? movies;
+  const refreshUnlockedMovies = () => {
+    if (gentleUnlocked && desktopApi) {
+      desktopApi.listAllMovies().then((rows) => setUnlockedMovies(rows)).catch(() => {});
+    }
+  };
+  useEffect(() => {
+    if (!desktopApi) return;
+    desktopApi.getSubtitleTranslationStatus().then(setTranslationStatus).catch(() => {});
+    desktopApi.getSubtitleTranslationSettings().then((settings) => setTranslationProvider(settings.provider)).catch(() => {});
+    const offModel = desktopApi.onSubtitleTranslationModelDownloadProgress((progress) => {
+      setTranslationModelProgress(progress.stage === "completed" || progress.stage === "error" ? null : progress);
+      if (progress.stage === "completed") {
+        setTranslationStatus({ available: true, modelPath: null, message: null });
+      }
+    });
+    const offProgress = desktopApi.onSubtitleTranslationProgress(setTranslationProgress);
+    return () => { offModel(); offProgress(); };
+  }, [desktopApi]);
   const filteredMovies = useMemo(() => {
     const normalizedQuery = movieQuery.trim().toLowerCase();
-    return movies.filter((movie) => {
+    return visibleMovies.filter((movie) => {
       if (movie.libraryMode === "gentle" && !gentleUnlocked) return false;
       if (libraryFilter !== "all" && movie.libraryMode !== libraryFilter) {
         return false;
@@ -90,22 +157,22 @@ export function SearchPage({ gentleUnlocked = false, movies, setSelectedMovieId,
 
       return searchHaystack.includes(normalizedQuery);
     });
-  }, [movies, movieQuery, libraryFilter, subtitleFilter, gentleUnlocked]);
+  }, [visibleMovies, movieQuery, libraryFilter, subtitleFilter, gentleUnlocked]);
   useEffect(() => { if (!gentleUnlocked && libraryFilter === "gentle") setLibraryFilter("normal"); }, [gentleUnlocked, libraryFilter]);
   const selectedMovie = useMemo(
     () => filteredMovies.find((movie) => movie.id === selectedMovieId) ?? filteredMovies[0] ?? null,
     [filteredMovies, selectedMovieId]
   );
   const totalMissingSubtitles = useMemo(
-    () => movies.filter((movie) => movie.subtitles.length === 0).length,
-    [movies]
+    () => visibleMovies.filter((movie) => movie.subtitles.length === 0).length,
+    [visibleMovies]
   );
 
   useEffect(() => {
-    if (!selectedMovieId && movies[0]?.id) {
-      setSelectedMovieIdLocal(movies[0].id);
+    if (!selectedMovieId && visibleMovies[0]?.id) {
+      setSelectedMovieIdLocal(visibleMovies[0].id);
     }
-  }, [movies, selectedMovieId]);
+  }, [visibleMovies, selectedMovieId]);
 
   useEffect(() => {
     if (!selectedMovie) {
@@ -162,8 +229,45 @@ export function SearchPage({ gentleUnlocked = false, movies, setSelectedMovieId,
     });
   }, [desktopApi]);
 
+  // Setup order matters: the self-contained Faster-Whisper-XXL engine must be
+  // present before a model download is useful. Check it first and keep the
+  // model prompt closed until the runtime check succeeds.
   useEffect(() => {
-    if (!desktopApi) {
+    if (!desktopApi || typeof desktopApi.getSubgenRuntimeStatus !== "function") {
+      setRuntimeStatus(null);
+      setShowRuntimePrompt(false);
+      return undefined;
+    }
+
+    let cancelled = false;
+    void desktopApi.getSubgenRuntimeStatus()
+      .then((status) => {
+        if (cancelled) {
+          return;
+        }
+        setRuntimeStatus(status);
+        setShowRuntimePrompt(!status.available);
+        if (!status.available) {
+          setShowDownloadPrompt(false);
+          setModelAvailability(null);
+        }
+      })
+      .catch(() => {
+        if (cancelled) {
+          return;
+        }
+        setRuntimeStatus({ available: false, binaryPath: "", message: tr("search.runtimeCheckFailed") });
+        setShowRuntimePrompt(true);
+        setShowDownloadPrompt(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [desktopApi]);
+
+  useEffect(() => {
+    if (!desktopApi || runtimeStatus?.available !== true) {
       setModelAvailability(null);
       return;
     }
@@ -196,7 +300,7 @@ export function SearchPage({ gentleUnlocked = false, movies, setSelectedMovieId,
           model,
           available: false,
           modelPath: null,
-          message: "Unable to check the selected Whisper model."
+          message: tr("search.modelCheckFailed")
         });
         if (dismissedDownloadPromptFor !== model) {
           setShowDownloadPrompt(true);
@@ -211,7 +315,39 @@ export function SearchPage({ gentleUnlocked = false, movies, setSelectedMovieId,
     return () => {
       cancelled = true;
     };
-  }, [desktopApi, model, dismissedDownloadPromptFor]);
+  }, [desktopApi, model, dismissedDownloadPromptFor, runtimeStatus?.available]);
+
+  // The download prompt is a modal overlay that covers the whole window,
+  // sidebar included. This panel stays mounted after its first visit, so an
+  // overlay left open here would block navigation to every other page. Drop it
+  // whenever the panel is hidden, and let Escape dismiss it like the app's
+  // other dialogs.
+  useEffect(() => {
+    if (typeof active !== "boolean") {
+      return undefined;
+    }
+    if (!active) {
+      setShowDownloadPrompt(false);
+      setShowRuntimePrompt(false);
+      return undefined;
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") {
+        return;
+      }
+      setShowRuntimePrompt(false);
+      setShowDownloadPrompt((open) => {
+        if (!open) {
+          return open;
+        }
+        dismissedDuringDownloadRef.current = true;
+        setDismissedDownloadPromptFor(model);
+        return false;
+      });
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [active, model]);
 
   useEffect(() => {
     if (!desktopApi || !selectedMovie) {
@@ -234,7 +370,7 @@ export function SearchPage({ gentleUnlocked = false, movies, setSelectedMovieId,
       if (!cancelled) {
         setOutputPreview({
           outputPath: null,
-          message: "Unable to preview subtitle output path."
+          message: tr("search.previewFailed")
         });
       }
     });
@@ -248,9 +384,14 @@ export function SearchPage({ gentleUnlocked = false, movies, setSelectedMovieId,
     if (!desktopApi || isDownloadingModel || isCheckingModel) {
       return;
     }
+    if (runtimeStatus?.available === false) {
+      setShowRuntimePrompt(true);
+      return;
+    }
 
     setShowDownloadPrompt(true);
     setDismissedDownloadPromptFor(null);
+    dismissedDuringDownloadRef.current = false;
     setModelDownloadResult(null);
 
     // Re-check first: the model may already be on disk (downloaded earlier,
@@ -286,11 +427,14 @@ export function SearchPage({ gentleUnlocked = false, movies, setSelectedMovieId,
       downloadedBytes: 0,
       totalBytes: null,
       percent: 0,
-      message: `Preparing to download ${model}.`
+      message: tr("search.preparingDownload", { model })
     });
 
     try {
-      const result = await desktopApi.downloadSubtitleModel(model);
+      let result = await desktopApi.downloadSubtitleModel(model);
+      if (!result.ok && !result.message.startsWith("Unable to start model download:")) {
+        result = {...result, message: tr("search.downloadStartFailed") + result.message};
+      }
       setModelDownloadResult(result);
       if (result.ok) {
         setModelAvailability({
@@ -307,12 +451,12 @@ export function SearchPage({ gentleUnlocked = false, movies, setSelectedMovieId,
           modelPath: null,
           message: result.message
         });
-        setShowDownloadPrompt(true);
+        if (!dismissedDuringDownloadRef.current) setShowDownloadPrompt(true);
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      setModelDownloadResult({ok: false, model, available: false, modelPath: null, message: 'Unable to start model download: ' + message, setupRequired: false});
-      setShowDownloadPrompt(true);
+      setModelDownloadResult({ok: false, model, available: false, modelPath: null, message: tr("search.downloadStartFailed") + message, setupRequired: false});
+      if (!dismissedDuringDownloadRef.current) setShowDownloadPrompt(true);
     } finally {
       setIsDownloadingModel(false);
     }
@@ -320,6 +464,11 @@ export function SearchPage({ gentleUnlocked = false, movies, setSelectedMovieId,
 
   async function handleGenerate(options: { skipAvailabilityCheck?: boolean } = {}): Promise<void> {
     if (!desktopApi || !selectedMovie) {
+      return;
+    }
+
+    if (runtimeStatus?.available === false) {
+      setShowRuntimePrompt(true);
       return;
     }
 
@@ -342,14 +491,57 @@ export function SearchPage({ gentleUnlocked = false, movies, setSelectedMovieId,
       setStatus(result);
       if (result.ok) {
         await onSubtitleGenerated();
+        refreshUnlockedMovies();
       }
     } finally {
       setIsGenerating(false);
     }
   }
 
+  async function handleDownloadTranslationModel(): Promise<void> {
+    if (!desktopApi) return;
+    setIsDownloadingTranslationModel(true);
+    try {
+      const result = await desktopApi.downloadSubtitleTranslationModel();
+      if (result.available) {
+        setTranslationStatus({ available: true, modelPath: result.modelPath, message: null });
+      } else {
+        setTranslationResult({
+          ok: false,
+          message: result.message,
+          subtitlePath: null,
+          sourceLanguage: null
+        });
+      }
+    } finally {
+      setIsDownloadingTranslationModel(false);
+    }
+  }
+
+  async function handleTranslate(): Promise<void> {
+    if (!desktopApi || !selectedMovie) return;
+    setIsTranslating(true);
+    setTranslationResult(null);
+    try {
+      const result = await desktopApi.translateSubtitlesForMovie(selectedMovie.id, { targetLanguage: translationTarget, provider: translationProvider });
+      setTranslationResult(result);
+      if (result.ok) {
+        await onSubtitleGenerated();
+        refreshUnlockedMovies();
+      }
+    } finally {
+      setIsTranslating(false);
+      setTranslationProgress(null);
+    }
+  }
+
   async function handleGenerateBatch(): Promise<void> {
     if (!desktopApi || filteredMovies.length === 0) {
+      return;
+    }
+
+    if (runtimeStatus?.available === false) {
+      setShowRuntimePrompt(true);
       return;
     }
 
@@ -382,7 +574,8 @@ export function SearchPage({ gentleUnlocked = false, movies, setSelectedMovieId,
         }
       }
       await onSubtitleGenerated();
-      setBatchMessage(`Batch complete. ${successCount} succeeded, ${failureCount} failed.`);
+      refreshUnlockedMovies();
+      setBatchMessage(tr("search.batchComplete", { success: successCount, failure: failureCount }));
     } finally {
       setIsGenerating(false);
     }
@@ -409,132 +602,132 @@ export function SearchPage({ gentleUnlocked = false, movies, setSelectedMovieId,
   );
   const generationBlockMessage =
     needsCustomDirectory && outputDirectory.trim().length === 0
-      ? "Choose an output folder to enable subtitle generation."
+      ? tr("search.chooseOutputFolderToEnable")
       : isCheckingModel
-        ? "Checking the selected Whisper model."
+        ? tr("search.checkingWhisperModel")
         : isDownloadingModel
-          ? "Wait for the Whisper model download to finish."
+          ? tr("search.waitForModelDownload")
           : !isModelReady
-            ? modelAvailability?.message ?? `${model} must be downloaded before subtitle generation starts.`
+            ? modelAvailability?.message ?? tr("search.modelMustDownload")
             : null;
 
   return (
     <section className="page">
       <div className="panel">
-        <p className="eyebrow">Sub-Gen</p>
-        <h3>Generate local subtitles with Faster-Whisper</h3>
+        <p className="eyebrow">{tr("search.subgenEyebrow")}</p>
+        <h3>{tr("search.heroTitle")}</h3>
         <p className="subtle">
-          Local subtitle generation for library files. This flow is built for Japanese and Chinese speech transcription. Whisper translation is not being used here for JP to CN conversion.
+          {tr("search.heroHelp")}
         </p>
-        <div className="subgen-mode-tabs" role="group" aria-label="Sub-Gen library mode">
-          <button type="button" aria-pressed={libraryFilter === "normal"} onClick={() => setLibraryFilter("normal")}>Normal</button>
-          <button type="button" aria-pressed={libraryFilter === "gentle"} disabled={!gentleUnlocked} title={!gentleUnlocked ? "Unlock Gentle mode first" : undefined} onClick={() => setLibraryFilter("gentle")}>{gentleUnlocked ? "Gentle" : "Gentle · Locked"}</button>
+        <div className="subgen-mode-tabs" role="group" aria-label={tr("search.libraryModeGroup")}>
+          <button type="button" aria-pressed={libraryFilter === "normal"} onClick={() => setLibraryFilter("normal")}>{tr("library.normal")}</button>
+          <button type="button" aria-pressed={libraryFilter === "gentle"} disabled={!gentleUnlocked} title={!gentleUnlocked ? tr("search.unlockGentleFirst") : undefined} onClick={() => setLibraryFilter("gentle")}>{gentleUnlocked ? tr("library.gentle") : tr("search.gentleLocked")}</button>
         </div>
         <div className="home-workflow" style={{ marginBottom: "1rem" }}>
-          <span>{movies.length} in library</span>
-          <span>{totalMissingSubtitles} need subtitles</span>
-          <span>{filteredMovies.length} in current queue</span>
+          <span>{tr("search.countInLibrary", { count: visibleMovies.length })}</span>
+          <span>{tr("search.countNeedSubtitles", { count: totalMissingSubtitles })}</span>
+          <span>{tr("search.countInQueue", { count: filteredMovies.length })}</span>
         </div>
         <div className="panel" style={{ marginBottom: "1rem" }}>
-          <p className="eyebrow">Library picker</p>
-          <h3>Choose which videos to work on</h3>
+          <p className="eyebrow">{tr("search.pickerEyebrow")}</p>
+          <h3>{tr("search.pickerTitle")}</h3>
           <p className="subtle">
-            Filter the library first, then generate subtitles for the selected title or batch-run only the visible queue.
+            {tr("search.pickerHelp")}
           </p>
           <div className="home-status-list">
             <div>
-              <strong>Search</strong>
+              <strong>{tr("search.searchLabel")}</strong>
               <span>
                 <input
                   type="text"
                   value={movieQuery}
                   onChange={(event) => setMovieQuery(event.target.value)}
-                  placeholder="Title, video ID, path"
+                  placeholder={tr("search.searchPlaceholder")}
                 />
               </span>
             </div>
             <div>
-              <strong>Subtitle status</strong>
+              <strong>{tr("search.subtitleStatus")}</strong>
               <span>
                 <select value={subtitleFilter} onChange={(event) => setSubtitleFilter(event.target.value as "missing" | "all" | "ready")}>
-                  <option value="missing">Missing subtitles</option>
-                  <option value="all">All videos</option>
-                  <option value="ready">Already has subtitles</option>
+                  <option value="missing">{tr("search.filterMissing")}</option>
+                  <option value="all">{tr("search.filterAll")}</option>
+                  <option value="ready">{tr("search.filterReady")}</option>
                 </select>
               </span>
             </div>
             <div>
-              <strong>Queue</strong>
+              <strong>{tr("search.queue")}</strong>
               <span>
                 {filteredMovies.length === 0
-                  ? "No matching videos."
+                  ? tr("search.queueNone")
                   : filteredMovies.length === 1
-                    ? "1 video ready."
-                    : `${filteredMovies.length} videos ready.`}
+                    ? tr("search.queueOne")
+                    : tr("search.queueMany", { count: filteredMovies.length })}
               </span>
             </div>
           </div>
         </div>
         <div className="home-status-list" style={{ marginBottom: "1rem" }}>
           <div>
-            <strong>Model</strong>
+            <strong>{tr("search.modelLabel")}</strong>
             <span>
               <select disabled={isDownloadingModel} value={model} onChange={(event) => setModel(event.target.value as SubtitleGenerationModel)}>
-                <option value="small">Fast preview (small)</option>
-                <option value="medium">Balanced (medium)</option>
-                <option value="large-v3">Best accuracy (large-v3)</option>
+                <option value="small">{tr("search.modelSmall")}</option>
+                <option value="medium">{tr("search.modelMedium")}</option>
+                <option value="large-v3">{tr("search.modelLarge")}</option>
               </select>
             </span>
           </div>
           <div>
-            <strong>Language</strong>
+            <strong>{tr("search.languageLabel")}</strong>
             <span>
               <select value={language} onChange={(event) => setLanguage(event.target.value as SubtitleGenerationLanguage)}>
-                <option value="auto">Auto detect</option>
-                <option value="ja">Japanese</option>
-                <option value="zh">Chinese</option>
+                <option value="auto">{tr("search.languageAuto")}</option>
+                <option value="ja">{tr("search.languageJapanese")}</option>
+                <option value="zh">{tr("search.languageChinese")}</option>
               </select>
             </span>
           </div>
           <div>
-            <strong>Output</strong>
+            <strong>{tr("search.outputLabel")}</strong>
             <span>
               <select value={outputMode} onChange={(event) => setOutputMode(event.target.value as SubtitleGenerationOutputMode)}>
-                <option value="library-default">Library naming</option>
+                <option value="library-default">{tr("search.outputLibraryNaming")}</option>
                 <option value="output-srt">output.srt</option>
-                <option value="custom-directory">Choose folder</option>
+                <option value="custom-directory">{tr("search.outputChooseFolder")}</option>
               </select>
             </span>
           </div>
           <div>
-            <strong>Profile</strong>
+            <strong>{tr("search.profileLabel")}</strong>
             <span>
               {model === "small"
-                ? "Fastest local preview, lower accuracy."
+                ? tr("search.profileSmall")
                 : model === "medium"
-                  ? "Balanced speed and accuracy."
-                  : "Slowest local run, highest accuracy."}
+                  ? tr("search.profileMedium")
+                  : tr("search.profileLarge")}
             </span>
           </div>
           <div>
-            <strong>Model status</strong>
+            <strong>{tr("search.modelStatusLabel")}</strong>
             <span>
               {isCheckingModel
-                ? "Checking availability..."
+                ? tr("search.modelStatusChecking")
                 : isDownloadingModel
-                  ? `Downloading ${modelDownloadProgress?.percent ?? 0}%`
+                  ? tr("search.modelStatusDownloading", { percent: modelDownloadProgress?.percent ?? 0 })
                   : isModelReady
-                    ? "Downloaded and ready."
-                    : modelAvailability?.message ?? "Download required."}
+                    ? tr("search.modelStatusReady")
+                    : modelAvailability?.message ?? tr("search.modelStatusDownloadRequired")}
             </span>
           </div>
         </div>
         {!isModelReady && !isCheckingModel && (
           <div className="panel" style={{ marginBottom: "1rem" }}>
-            <p className="eyebrow">Whisper model</p>
-            <h3>Download required</h3>
+            <p className="eyebrow">{tr("search.whisperModelEyebrow")}</p>
+            <h3>{tr("search.modelDownloadRequired")}</h3>
             <p className="subtle">
-              {modelAvailability?.message ?? `${model} is not downloaded yet.`} The app only downloads each model once, the first time you choose it.
+              {modelAvailability?.message ?? tr("search.modelNotDownloadedYet", { model })} {tr("search.downloadOnceHelp")}
             </p>
             <div className="inline-actions">
               <button
@@ -543,43 +736,128 @@ export function SearchPage({ gentleUnlocked = false, movies, setSelectedMovieId,
                 onClick={() => void handleDownloadModel()}
                 type="button"
               >
-                Download {model}
+                {tr("search.downloadModel", { model })}
               </button>
             </div>
           </div>
         )}
+        <div className="panel" style={{ marginBottom: "1rem" }}>
+          <p className="eyebrow">{tr("search.translationEyebrow")}</p>
+          <h3>{tr("search.translationTitle")}</h3>
+          <p className="subtle">
+            {tr("search.translationHelp")}
+          </p>
+          <div className="home-status-list" style={{ marginBottom: "0.75rem" }}>
+            <div>
+              <strong>{tr("search.translationProvider")}</strong>
+              <span>
+                <select value={translationProvider} onChange={(event) => setTranslationProvider(event.target.value as SubtitleTranslationProvider)}>
+                  <option value="local">{tr("search.providerLocal")}</option>
+                  <option value="google">{tr("search.providerGoogle")}</option>
+                </select>
+              </span>
+            </div>
+            <div>
+              <strong>{tr("search.targetLanguage")}</strong>
+              <span>
+                <select
+                  value={translationTarget}
+                  onChange={(event) => setTranslationTarget(event.target.value as SubtitleTranslationLanguage)}
+                >
+                  {(Object.keys(SUBTITLE_TRANSLATION_LANGUAGE_LABELS) as SubtitleTranslationLanguage[]).map((code) => (
+                    <option key={code} value={code}>{tr(`search.lang_${code}`)}</option>
+                  ))}
+                </select>
+              </span>
+            </div>
+            <div>
+              <strong>{tr("search.selectedTitle")}</strong>
+              <span>{selectedMovie ? resolveMovieTitle(selectedMovie, titleLanguage) : tr("search.none")}</span>
+            </div>
+            <div>
+              <strong>{tr("search.sourceSubtitle")}</strong>
+              <span>
+                {selectedMovie && selectedMovie.subtitles.length > 0
+                  ? selectedMovie.subtitles[0].path
+                  : tr("search.noSubtitleYet")}
+              </span>
+            </div>
+            <div>
+            <strong>{tr("search.engineStatus")}</strong>
+            <span>
+              {translationProvider === "google" ? tr("search.engineGoogle") : isDownloadingTranslationModel
+                  ? tr("search.engineDownloading", { percent: translationModelProgress?.percent ?? 0 })
+                  : translationStatus?.available
+                    ? tr("search.engineReady")
+                    : translationStatus?.message ?? tr("search.engineChecking")}
+              </span>
+            </div>
+            <div>
+              <strong>{tr("search.progressLabel")}</strong>
+              <span>
+                {isTranslating
+                  ? translationProgress
+                    ? tr("search.translatingCue", { index: translationProgress.cueIndex, total: translationProgress.totalCues, percent: translationProgress.percent })
+                    : tr("search.loadingTranslationEngine")
+                  : translationResult
+                    ? translationResult.message
+                    : tr("search.idle")}
+              </span>
+            </div>
+          </div>
+          <div className="inline-actions">
+            {translationProvider === "local" && !translationStatus?.available && !isDownloadingTranslationModel && (
+              <button
+                className="ghost-button"
+                disabled={isCheckingModel}
+                onClick={() => void handleDownloadTranslationModel()}
+                type="button"
+              >
+                {tr("search.downloadTranslationModel")}
+              </button>
+            )}
+            <button
+              className="primary-button"
+              disabled={!selectedMovie || selectedMovie.subtitles.length === 0 || isTranslating || isDownloadingTranslationModel}
+              onClick={() => void handleTranslate()}
+              type="button"
+            >
+              {isTranslating ? tr("search.translating") : tr("search.translateTo", { language: tr(`search.lang_${translationTarget}`) })}
+            </button>
+          </div>
+        </div>
         {needsCustomDirectory && (
           <div className="panel" style={{ marginBottom: "1rem" }}>
-            <p className="eyebrow">Output folder</p>
-            <h3>Choose where generated `.srt` files go</h3>
+            <p className="eyebrow">{tr("search.outputFolderEyebrow")}</p>
+            <h3>{tr("search.outputFolderTitle")}</h3>
             <p className="subtle">
-              Generated subtitles will use the normal library naming format, but be written into the folder you choose.
+              {tr("search.outputFolderHelp")}
             </p>
             <div className="inline-actions" style={{ marginBottom: "0.75rem" }}>
               <button className="ghost-button" onClick={() => void handlePickOutputDirectory()} type="button">
-                {outputDirectory ? "Change folder" : "Choose folder"}
+                {outputDirectory ? tr("search.changeFolder") : tr("search.chooseFolder")}
               </button>
               {outputDirectory && (
                 <button className="ghost-button" onClick={() => setOutputDirectory("")} type="button">
-                  Clear
+                  {tr("search.clear")}
                 </button>
               )}
             </div>
             <p className="subtle">
-              {outputDirectory || "No folder selected yet."}
+              {outputDirectory || tr("search.noFolderSelected")}
             </p>
           </div>
         )}
         {outputMode !== "output-srt" && (
           <div className="panel" style={{ marginBottom: "1rem" }}>
-            <p className="eyebrow">Filename override</p>
-            <h3>Optional custom subtitle file name</h3>
+            <p className="eyebrow">{tr("search.filenameEyebrow")}</p>
+            <h3>{tr("search.filenameTitle")}</h3>
             <p className="subtle">
-              Leave blank to use the app&apos;s normal subtitle naming. If you set a name, the app will force a safe `.srt` file name.
+              {tr("search.filenameHelp")}
             </p>
             <div className="home-status-list">
               <div>
-                <strong>File name</strong>
+                <strong>{tr("search.fileName")}</strong>
                 <span>
                   <input
                     type="text"
@@ -593,30 +871,30 @@ export function SearchPage({ gentleUnlocked = false, movies, setSelectedMovieId,
           </div>
         )}
         <div className="panel" style={{ marginBottom: "1rem" }}>
-          <p className="eyebrow">Output preview</p>
-          <h3>Final subtitle path</h3>
+          <p className="eyebrow">{tr("search.outputPreviewEyebrow")}</p>
+          <h3>{tr("search.outputPreviewTitle")}</h3>
           <p className="subtle">
-            {outputPreview.outputPath ?? outputPreview.message ?? "Choose a movie to preview the final subtitle path."}
+            {outputPreview.outputPath ?? outputPreview.message ?? tr("search.outputPreviewEmpty")}
           </p>
         </div>
         {modelDownloadProgress && isDownloadingModel && (
           <div className="panel" style={{ marginBottom: "1rem" }}>
-            <p className="eyebrow">Model download</p>
+            <p className="eyebrow">{tr("search.modelDownloadEyebrow")}</p>
             <h3>{modelDownloadProgress.message}</h3>
             <div className="progress-track" style={{ marginBottom: "0.75rem" }}>
               <div className="progress-fill" style={{ width: `${modelDownloadProgress.percent}%` }} />
             </div>
             <div className="home-status-list" style={{ marginTop: 0 }}>
               <div>
-                <strong>Progress</strong>
+                <strong>{tr("search.progressLabel")}</strong>
                 <span>{modelDownloadProgress.percent}%</span>
               </div>
               <div>
-                <strong>Current file</strong>
-                <span>{modelDownloadProgress.fileName ?? "Preparing download..."}</span>
+                <strong>{tr("search.currentFile")}</strong>
+                <span>{modelDownloadProgress.fileName ?? tr("search.preparingDownloadShort")}</span>
               </div>
               <div>
-                <strong>Transferred</strong>
+                <strong>{tr("search.transferred")}</strong>
                 <span>
                   {formatBytes(modelDownloadProgress.downloadedBytes)}
                   {modelDownloadProgress.totalBytes ? ` / ${formatBytes(modelDownloadProgress.totalBytes)}` : ""}
@@ -627,10 +905,10 @@ export function SearchPage({ gentleUnlocked = false, movies, setSelectedMovieId,
         )}
         <div className="inline-actions" style={{ marginBottom: "1rem" }}>
           <button className="primary-button" disabled={!selectedMovie || isGenerating || generationBlocked} onClick={() => void handleGenerate()} type="button">
-            {isGenerating ? "Generating subtitles..." : "Generate subtitle"}
+            {isGenerating ? tr("search.generating") : tr("search.generateSubtitle")}
           </button>
           <button className="ghost-button" disabled={filteredMovies.length === 0 || isGenerating || generationBlocked} onClick={() => void handleGenerateBatch()} type="button">
-            {isGenerating ? "Running batch..." : `Batch generate queue (${filteredMovies.length})`}
+            {isGenerating ? tr("search.runningBatch") : tr("search.batchGenerateQueue", { count: filteredMovies.length })}
           </button>
           {selectedMovie && (
             <button
@@ -641,7 +919,7 @@ export function SearchPage({ gentleUnlocked = false, movies, setSelectedMovieId,
               }}
               type="button"
             >
-              Open in library
+              {tr("search.openInLibrary")}
             </button>
           )}
         </div>
@@ -652,16 +930,16 @@ export function SearchPage({ gentleUnlocked = false, movies, setSelectedMovieId,
         )}
         {status && (
           <div className="panel" style={{ marginBottom: "1rem" }}>
-            <p className="eyebrow">Generator status</p>
-            <h3>{status.ok ? "Subtitle created" : "Generation blocked"}</h3>
+            <p className="eyebrow">{tr("search.generatorStatusEyebrow")}</p>
+            <h3>{status.ok ? tr("search.subtitleCreated") : tr("search.generationBlocked")}</h3>
             <p className="subtle">{status.message}</p>
             {status.detectedLanguage && (
-              <p className="subtle">Detected language: {status.detectedLanguage}</p>
+              <p className="subtle">{tr("search.detectedLanguage", { language: status.detectedLanguage })}</p>
             )}
             {status.subtitlePath && (
               <div className="inline-actions">
                 <button className="ghost-button" onClick={() => void desktopApi?.showInFolder(status.subtitlePath!)} type="button">
-                  Show subtitle file
+                  {tr("search.showSubtitleFile")}
                 </button>
               </div>
             )}
@@ -669,25 +947,25 @@ export function SearchPage({ gentleUnlocked = false, movies, setSelectedMovieId,
         )}
         {modelDownloadResult && !modelDownloadResult.ok && !isDownloadingModel && (
           <div className="panel" style={{ marginBottom: "1rem" }}>
-            <p className="eyebrow">Download status</p>
-            <h3>Model download failed</h3>
+            <p className="eyebrow">{tr("search.downloadStatusEyebrow")}</p>
+            <h3>{tr("search.downloadFailed")}</h3>
             <p className="subtle">{modelDownloadResult.message}</p>
           </div>
         )}
         {batchMessage && (
           <div className="panel" style={{ marginBottom: "1rem" }}>
-            <p className="eyebrow">Batch status</p>
-            <h3>Batch subtitle generation</h3>
+            <p className="eyebrow">{tr("search.batchStatusEyebrow")}</p>
+            <h3>{tr("search.batchTitle")}</h3>
             <p className="subtle">{batchMessage}</p>
           </div>
         )}
         <div className="search-results">
           {filteredMovies.length === 0 && (
             <div className="panel">
-              <p className="eyebrow">Library queue</p>
-              <h3>No matching videos</h3>
+              <p className="eyebrow">{tr("search.queueEyebrow")}</p>
+              <h3>{tr("search.noMatchingVideos")}</h3>
               <p className="subtle">
-                Change the library or subtitle filters to see more titles.
+                {tr("search.noMatchingVideosHelp")}
               </p>
             </div>
           )}
@@ -702,19 +980,21 @@ export function SearchPage({ gentleUnlocked = false, movies, setSelectedMovieId,
                 }}
                 type="button"
               >
-                <strong>{movie.title}</strong>
+                <strong>{resolveMovieTitle(movie, titleLanguage)}</strong>
                 <span>
                   {movie.videoId ? `${movie.videoId} - ` : ""}
-                  {movie.libraryMode} - {movie.sourcePath}
+                  {tr(movie.libraryMode === "normal" ? "library.normal" : "library.gentle")} - {movie.sourcePath}
                 </span>
                 <div className="inline-actions">
                   <span className={`subtitle-badge${hasSubtitle ? "" : " warning-text"}`}>
                     {hasSubtitle
-                      ? `${movie.subtitles.length} subtitle${movie.subtitles.length !== 1 ? "s" : ""}`
-                      : "No subtitles yet"}
+                      ? (movie.subtitles.length === 1
+                          ? tr("search.subtitleCountOne", { count: movie.subtitles.length })
+                          : tr("search.subtitleCountMany", { count: movie.subtitles.length }))
+                      : tr("search.noSubtitlesYet")}
                   </span>
                   <span className={`mode-pill ${movie.libraryMode === "normal" ? "mode-pill-normal" : "mode-pill-gentle"}`}>
-                    {movie.libraryMode}
+                    {tr(movie.libraryMode === "normal" ? "library.normal" : "library.gentle")}
                   </span>
                 </div>
               </button>
@@ -722,15 +1002,39 @@ export function SearchPage({ gentleUnlocked = false, movies, setSelectedMovieId,
           })}
         </div>
       </div>
-      {showDownloadPrompt && !isModelReady && (
-        <div className="modal-backdrop">
+      {showRuntimePrompt && runtimeStatus?.available === false && (
+        <div className="modal-backdrop" onClick={(event) => { if (event.target === event.currentTarget) setShowRuntimePrompt(false); }}>
           <div className="modal-card">
-            <p className="eyebrow">Whisper download</p>
-            <h3>{isDownloadingModel ? `Downloading ${model}` : `${model} is not installed yet`}</h3>
+            <p className="eyebrow">{tr("search.runtimeEyebrow")}</p>
+            <h3>{tr("search.runtimeTitle")}</h3>
+            <p className="subtle">
+              {tr("search.runtimeHelp")}
+            </p>
+            <p className="subtle" style={{ wordBreak: "break-all" }}>
+              {runtimeStatus.message}
+            </p>
+            <div className="inline-actions" style={{ justifyContent: "flex-end" }}>
+              <button className="ghost-button" onClick={() => setShowRuntimePrompt(false)} type="button">
+                {tr("search.gotIt")}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {showDownloadPrompt && !isModelReady && runtimeStatus?.available === true && (
+        <div className="modal-backdrop" onClick={(event) => {
+          if (event.target !== event.currentTarget) return;
+          dismissedDuringDownloadRef.current = true;
+          setDismissedDownloadPromptFor(model);
+          setShowDownloadPrompt(false);
+        }}>
+          <div className="modal-card">
+            <p className="eyebrow">{tr("search.downloadEyebrow")}</p>
+            <h3>{isDownloadingModel ? tr("search.downloadingModel", { model }) : tr("search.modelNotInstalledYet", { model })}</h3>
             <p className="subtle">
               {isDownloadingModel
-                ? modelDownloadProgress?.message ?? `Downloading ${model}.`
-                : `Download ${model} now? The app only downloads each Whisper model the first time you choose it.`}
+                ? modelDownloadProgress?.message ?? tr("search.downloadingModelNow", { model })
+                : tr("search.downloadNowQuestion", { model })}
             </p>
             {modelDownloadProgress && (
               <>
@@ -739,15 +1043,15 @@ export function SearchPage({ gentleUnlocked = false, movies, setSelectedMovieId,
                 </div>
                 <div className="home-status-list" style={{ marginTop: 0 }}>
                   <div>
-                    <strong>Progress</strong>
+                    <strong>{tr("search.progressLabel")}</strong>
                     <span>{modelDownloadProgress.percent}%</span>
                   </div>
                   <div>
-                    <strong>Current file</strong>
-                    <span>{modelDownloadProgress.fileName ?? "Preparing download..."}</span>
+                    <strong>{tr("search.currentFile")}</strong>
+                    <span>{modelDownloadProgress.fileName ?? tr("search.preparingDownloadShort")}</span>
                   </div>
                   <div>
-                    <strong>Transferred</strong>
+                    <strong>{tr("search.transferred")}</strong>
                     <span>
                       {formatBytes(modelDownloadProgress.downloadedBytes)}
                       {modelDownloadProgress.totalBytes ? ` / ${formatBytes(modelDownloadProgress.totalBytes)}` : ""}
@@ -761,18 +1065,18 @@ export function SearchPage({ gentleUnlocked = false, movies, setSelectedMovieId,
             )}
             <div className="inline-actions" style={{ justifyContent: "flex-end" }}>
               <button className="primary-button" disabled={isDownloadingModel || isCheckingModel} onClick={() => void handleDownloadModel()} type="button">
-                {isDownloadingModel ? "Downloading..." : `Download ${model}`}
+                {isDownloadingModel ? tr("search.downloading") : tr("search.downloadModel", { model })}
               </button>
               <button
                 className="ghost-button"
-                disabled={isDownloadingModel}
                 onClick={() => {
+                  dismissedDuringDownloadRef.current = true;
                   setDismissedDownloadPromptFor(model);
                   setShowDownloadPrompt(false);
                 }}
                 type="button"
               >
-                Not now
+                {tr("search.notNow")}
               </button>
             </div>
           </div>

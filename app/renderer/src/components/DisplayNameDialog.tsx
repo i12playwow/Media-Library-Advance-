@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { MovieRecord } from "../../../shared/contracts";
+import { t } from "../../../shared/uiStrings";
+import { useUiPreferences } from "../hooks/useUiPreferences";
 
 interface DisplayNameDialogProps {
   movie: MovieRecord;
@@ -10,6 +12,8 @@ interface DisplayNameDialogProps {
 export function DisplayNameDialog({ movie, onClose, onSave }: DisplayNameDialogProps) {
   const [draft, setDraft] = useState(movie.displayName ?? movie.title);
   const inputRef = useRef<HTMLInputElement>(null);
+  const { uiLanguage } = useUiPreferences();
+  const tr = (key: string) => t(key, uiLanguage);
 
   useEffect(() => {
     inputRef.current?.focus();
@@ -30,16 +34,13 @@ export function DisplayNameDialog({ movie, onClose, onSave }: DisplayNameDialogP
         onClick={(event) => event.stopPropagation()}
         role="dialog"
         aria-modal="true"
-        aria-label="Edit display name"
+        aria-label={tr("dialog.editDisplayName")}
       >
-        <p className="eyebrow">Library display</p>
-        <h3>Edit display name</h3>
-        <p className="subtle">
-          The name shown on this video's tile in the library. The file on disk keeps
-          its real name — leave blank to fall back to the library title.
-        </p>
+        <p className="eyebrow">{tr("dialog.libraryDisplay")}</p>
+        <h3>{tr("dialog.editDisplayName")}</h3>
+        <p className="subtle">{tr("dialog.displayNameHelp")}</p>
         <label className="form-field">
-          <span>Display name</span>
+          <span>{tr("dialog.displayName")}</span>
           <input
             className="search-input"
             maxLength={200}
@@ -53,13 +54,13 @@ export function DisplayNameDialog({ movie, onClose, onSave }: DisplayNameDialogP
             value={draft}
           />
         </label>
-        <p className="subtle">Original library title: <code>{movie.title}</code></p>
+        <p className="subtle">{tr("dialog.originalTitle")} <code>{movie.title}</code></p>
         <div className="inline-actions">
           <button className="primary-button" onClick={() => onSave(draft)} type="button">
-            Save
+            {tr("common.save")}
           </button>
           <button className="ghost-button" onClick={onClose} type="button">
-            Cancel
+            {tr("common.cancel")}
           </button>
         </div>
       </div>

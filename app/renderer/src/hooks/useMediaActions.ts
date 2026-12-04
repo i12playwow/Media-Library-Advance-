@@ -94,7 +94,11 @@ export function useMediaActions({
       await refreshPostersOnly();
       setStatusMessage(buildPosterRefreshMessage(summary));
     } catch (error) {
-      await refreshPostersOnly();
+      try {
+        await refreshPostersOnly();
+      } catch {
+        // A failed reload must not hide the original regeneration error.
+      }
       setStatusMessage(
         error instanceof Error ? error.message : "Poster regeneration failed unexpectedly."
       );

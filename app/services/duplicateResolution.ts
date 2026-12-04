@@ -1,7 +1,7 @@
 import { lstat as defaultLstat, unlink as defaultUnlink } from "node:fs/promises";
 import * as path from "node:path";
 import { VIDEO_EXTENSIONS } from "../shared/contracts";
-import { extractVideoId } from "../shared/videoId";
+import { extractVideoId, extractVideoIdFromPath } from "../shared/videoId";
 
 const MAX_DELETE_PATHS = 1000;
 const MAX_PATH_LENGTH = 4096;
@@ -76,7 +76,68 @@ function configuredRoots(database: DuplicateResolutionDatabase): {
 }
 
 function videoIdOf(filePath: string): string | null {
-  return extractVideoId(path.basename(filePath, path.extname(filePath)));
+  return extractVideoIdFromPath(filePath);
+}
+
+/**
+ * Stems that several unrelated files legitimately share, so a match on them
+ * proves nothing about identity. `DVD-ID` and `Unknown Actress` are the
+ * placeholders an earlier release wrote into real filenames; `Warmup Page`
+ * and `Sample Movie` come from stream fragments and test fixtures.
+ */
+const PLACEHOLDER_STEMS =
+  /^(?:dvd-?id(?: unknown actress)?|unknown actress|warmup page(?: \d+)?|sample(?: movie)?|preview|test-?video|world|without|untitled|video)$/;
+
+/** Release noise that a copy legitimately gains or loses without changing identity. */
+const QUALITY_TOKENS =
+  / (?:copy|1080p|720p|480p|2160p|4k|uhd|hdr|hevc|h26[45]|x26[45]|aac|web-?dl|webrip|bluray|remux|uncensored|leak)(?= |$)/g;
+
+/**
+ * The filename stem reduced to the part that identifies the work, or null when
+ * the stem carries no identifying information at all.
+ */
+function identityTitle(filePath: string): string | null {
+  const stem = path.basename(filePath, path.extname(filePath));
+  const normalized = stem
+    .replace(/\(\s*\d+\s*\)/g, " ") // " (1)", " (2)" — duplicate markers
+    .replace(/[._]+/g, " ")
+    .toLowerCase()
+    .replace(QUALITY_TOKENS, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!normalized) return null;
+  if (PLACEHOLDER_STEMS.test(normalized)) return null;
+  if (/^\d+$/.test(normalized)) return null; // bare numeric / session id
+  if (/^[0-9a-f]{16,}$/.test(normalized.replace(/\s+/g, ""))) return null; // hash
+  return normalized;
+}
+
+/**
+ * Refuses a deletion unless the candidate can be shown to be the same work as
+ * the copy being kept.
+ *
+ * The code is the only identity proof trusted outright. The previous form of
+ * this check was `keepId && candidateId && keepId !== candidateId`, which
+ * skipped the guard entirely whenever either side had no code — so a file with
+ * no code could be deleted as a "duplicate" of anything else under the library
+ * roots. That is the case this function exists to close: when the code cannot
+ * prove identity, fall back to the title, and only when both titles are
+ * meaningful. Anything unprovable is refused, never allowed.
+ */
+function assertSameWork(keepPath: string, candidate: string, keepVideoId: string | null): void {
+  const candidateVideoId = videoIdOf(candidate);
+  if (keepVideoId && candidateVideoId) {
+    if (keepVideoId !== candidateVideoId) {
+      throw new Error("This file is not a duplicate of the kept copy.");
+    }
+    return;
+  }
+
+  const keepTitle = identityTitle(keepPath);
+  const candidateTitle = identityTitle(candidate);
+  if (!keepTitle || !candidateTitle || keepTitle !== candidateTitle) {
+    throw new Error("This file is not a duplicate of the kept copy.");
+  }
 }
 
 /**
@@ -87,8 +148,9 @@ function videoIdOf(filePath: string): string | null {
  *  - only regular, non-symlinked, supported video files are touched;
  *  - a candidate must be catalogued in the library or live under a configured
  *    library root, so an arbitrary path cannot be named;
- *  - when both filenames carry a video ID, the IDs must match, so a different
- *    title cannot be passed off as a duplicate;
+ *  - the candidate must be provably the same work as the kept copy: matching
+ *    codes when both carry one, otherwise a matching non-placeholder title.
+ *    A file whose identity cannot be established is refused, not deleted;
  *  - Gentle copies are blocked by the main process's lock, using the movie's
  *    stored mode (which survives a temporarily offline disk) or, for
  *    uncatalogued files, the Gentle roots.
@@ -169,10 +231,7 @@ export async function resolveDuplicateGroup({
         }
       }
 
-      const candidateVideoId = videoIdOf(candidate);
-      if (keepVideoId && candidateVideoId && keepVideoId !== candidateVideoId) {
-        throw new Error("This file is not a duplicate of the kept copy.");
-      }
+      assertSameWork(keepPath, candidate, keepVideoId);
 
       await removeFile(candidate);
       result.deleted += 1;

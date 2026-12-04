@@ -1,4 +1,5 @@
 'use strict';
+const { forFileSystem } = require("./longPath.cjs");
 function createMovieRemover({ database, confirm, trash, deletePermanently, stat = require("node:fs/promises").lstat, isGentleUnlocked = () => false }) {
   let busy = false;
   return async function removeMovies(ids, action) {
@@ -30,7 +31,7 @@ function createMovieRemover({ database, confirm, trash, deletePermanently, stat 
           if (!current || current.sourcePath !== displayed.sourcePath || current.libraryMode !== displayed.libraryMode) throw new Error('Movie changed while confirmation was open. Review it and try again.');
           if (current.libraryMode === 'gentle' && !isGentleUnlocked()) throw new Error('Gentle mode was locked.');
           if (isFileAction) {
-            const info = await stat(current.sourcePath);
+            const info = await stat(forFileSystem(current.sourcePath));
             if (!info.isFile() || info.isSymbolicLink() || !/\.(mp4|mkv|avi|mov|wmv|m4v|webm)$/i.test(current.sourcePath)) throw new Error('Only regular video files can be ' + (isPermanent ? 'deleted' : 'recycled') + '.');
             if (isPermanent) await deletePermanently(current.sourcePath);
             else await trash(current.sourcePath);

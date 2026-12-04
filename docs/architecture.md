@@ -34,7 +34,8 @@ this table):
 | `gentle:*` | gentle mode state changes | `gentle:toggle` (invoke), `gentle:unlockResult` (push) |
 | `auth:*` | the same gentle gate, named for who may call it | `auth:unlockGentle` (PIN), `auth:toggleGentle` (shortcut) |
 | `app:*` | whole-shell snapshot and browser launch | `app:getState`, `app:openBrowser` |
-| `movies:*` | the library itself | `movies:list`, `movies:listAll`, `movies:summary`, `movies:remove`, `movies:scanWholeSystem`, `movies:selectModeIds`, `movies:count`, `movies:modeCounts`, `movies:pickScan`, `movies:scan`, `movies:addFiles`, `movies:ensurePosters`, `movies:refreshPosters`, `movies:backfillPosters`, `movies:moveMode`, `movies:batchMoveMode`, `movies:moveToFolder`, `movies:renameFile`, `movies:autoRenameJav`, `movies:setDisplayName`, `movies:setTitles`, `movies:removeNoPosterNonAv`, `movies:sweepMissing`, `movies:forgetMissing`, `movies:relinkMissing` |
+| `movies:*` | the library itself | `movies:list`, `movies:listAll`, `movies:summary`, `movies:remove`, `movies:scanWholeSystem`, `movies:selectModeIds`, `movies:count`, `movies:modeCounts`, `movies:pickScan`, `movies:scan`, `movies:addFiles`, `movies:ensurePosters`, `movies:refreshPosters`, `movies:backfillPosters`, `movies:moveMode`, `movies:batchMoveMode`, `movies:moveToFolder`, `movies:renameFile`, `movies:autoRenameJav`, `movies:setDisplayName`, `movies:setTitles`, `movies:removeNoPosterNonAv`, `movies:removePortrait`, `movies:sweepMissing`, `movies:forgetMissing`, `movies:relinkMissing` |
+| `backup:*` | copy every visible movie out of the library; small catalog snapshot (one gzip'd JSON file, restorable in place) | `backup:summary`, `backup:pickDestination`, `backup:run`, `backup:exportManifest`, `backup:cancel` (invoke), `backup:progress` (push), `backup:snapshotWrite`, `backup:snapshotList`, `backup:snapshotInspect`, `backup:snapshotRestore`, `backup:pickSnapshotFile` |
 | `scan:*` | scan lifecycle | `scan:cancel` (invoke), `scan:progress` (push) |
 | `library:*` | library roots | `library:addRoot` |
 | `shell:*` | OS integration | `shell:openFile`, `shell:openWithPlayer`, `shell:showInFolder` |
@@ -55,7 +56,7 @@ except the four `device-share:*` channels registered by the sharing service),
 
 Two invariants worth knowing beyond the table:
 
-- **Every named channel is real.** Each of the 97 invoke channels has a
+- **Every named channel is real.** Each of the 102 invoke channels has a
   matching `ipcMain.handle` in `app/main/main.ts` — the lint fails if an
   expose dangles or a handle has no expose. (Recreating this doc surfaced
   real rot: the `subtitle:addDir` / `subtitle:removeDir` / `subtitle:scan`
@@ -63,7 +64,7 @@ Two invariants worth knowing beyond the table:
   and `gentle:toggled` was a push channel main never sent — the handlers
   were rebuilt, the dead channel removed.)
 - **Push channels are the only unsolicited traffic.** `gentle:unlockResult`
-  (shortcut/PIN state changes), `scan:progress`, and
+  (shortcut/PIN state changes), `scan:progress`, `backup:progress`, and
   `subtitle:modelDownloadProgress`. One subscription (`App.tsx`'s
   `onGentleUnlockResult`) reacts to gentle state; there is no second
   gentle push channel.
@@ -119,8 +120,8 @@ Enforced on these paths:
 
 - **Reads and bulk enumeration.** `movies:list`, `movies:count`,
   `movies:summary`, `movies:modeCounts`, `movies:listAll`,
-  `movies:selectModeIds`, `subtitle:scan`, and `actress:rescanMetadata` gate
-  on the session flag. `movies:backfillPosters` and `actress:refreshPhotos`
+  `movies:selectModeIds`, `subtitle:scan`, `backup:run`, and
+  `actress:rescanMetadata` gate on the session flag. `movies:backfillPosters` and `actress:refreshPhotos`
   enumerate only the visible library, and poster generation skips a Gentle
   row while locked.
 - **Scans.** `movies:scanWholeSystem` and `movies:pickScan` refuse a Gentle

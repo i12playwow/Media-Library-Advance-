@@ -38,6 +38,7 @@ export const defaultScanOptions: ScanAutomationOptions = {
   preferredSubtitleLanguage: "zh-hans",
   addToNormalModeLibrary: true,
   addToGentleModeLibrary: false,
+  skipPortraitVideos: true,
 };
 
 interface UseSettingsOptions {

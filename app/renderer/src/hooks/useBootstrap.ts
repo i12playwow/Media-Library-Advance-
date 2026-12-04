@@ -72,13 +72,8 @@ export function useBootstrap({
         setStatusMessage("Desktop shell ready. Choose a media folder and scan it.");
       }
 
-      // Load all movies pool for actress directory in background
-      try {
-        const allMovies = await desktopApi.listAllMovies();
-        setAllMoviesPool(allMovies);
-      } catch {
-        /* not critical */
-      }
+      // The full movie pool is loaded lazily when the Actress or Player view
+      // needs it. Avoid materializing the entire library during startup.
 
       // Load cached actress photos
       try {

@@ -1,3 +1,6 @@
+import { t } from "../../../shared/uiStrings";
+import { useUiPreferences } from "../hooks/useUiPreferences";
+
 interface ActressContextMenuState {
   name: string;
   x: number;
@@ -15,6 +18,8 @@ interface ActressContextMenuProps {
 
 export function ActressContextMenu({ menu, onClose, onSetPhoto, onRemovePhoto, onViewTitles }: ActressContextMenuProps) {
   const { name, x, y } = menu;
+  const { uiLanguage } = useUiPreferences();
+  const tr = (key: string) => t(key, uiLanguage);
   return (
     <div
       className="ctx-backdrop"
@@ -27,25 +32,25 @@ export function ActressContextMenu({ menu, onClose, onSetPhoto, onRemovePhoto, o
         style={{ left: x, top: y }}
       >
         <li className="ctx-header">
-          <span className="ctx-eyebrow">Actress</span>
+          <span className="ctx-eyebrow">{tr("actress.title")}</span>
           <strong className="ctx-title">{name}</strong>
-          <span className="ctx-subtitle">Profile actions and title shortcuts</span>
+          <span className="ctx-subtitle">{tr("actress.profileActions")}</span>
         </li>
         <li className="ctx-sep" />
         <li>
           <button className="ctx-item" onClick={onViewTitles} type="button">
-            View titles
+            {tr("actress.viewTitles")}
           </button>
         </li>
         <li className="ctx-sep" />
         <li>
           <button className="ctx-item" onClick={onSetPhoto} type="button">
-            Set profile photo…
+            {tr("actress.setPhoto")}
           </button>
         </li>
         <li>
           <button className="ctx-item" onClick={onRemovePhoto} type="button">
-            Remove photo
+            {tr("actress.removePhoto")}
           </button>
         </li>
       </ul>

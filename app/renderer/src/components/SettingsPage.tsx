@@ -1,5 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { GuardsChainSection } from "./GuardsChainCard";
+import { LibraryBackupSection } from "./LibraryBackupSection";
+import { CatalogSnapshotSection } from "./CatalogSnapshotSection";
 import { LibraryHealthSection } from "./LibraryHealthSection";
 import type {
   AppShellState,
@@ -61,6 +63,10 @@ function moveLabelField(
 interface SettingsPageProps {
   appState: AppShellState;
 
+  /** Movies currently selected on the Library page; the backup panel offers
+   *  them as a narrower scope than "the whole library". */
+  selectedMovieIds?: string[];
+
   // metadata settings
   metadataDraft: MetadataSettings;
   setMetadataDraft: React.Dispatch<React.SetStateAction<MetadataSettings>>;
@@ -99,6 +105,7 @@ interface SettingsPageProps {
 
 export function SettingsPage({
   appState,
+  selectedMovieIds,
   metadataDraft,
   setMetadataDraft,
   onSaveMetadataSettings,
@@ -125,6 +132,12 @@ export function SettingsPage({
   onRunSubtitleScan,
   onPickLibraryFolder
 }: SettingsPageProps) {
+  const { uiLanguage } = useUiPreferences();
+  const tr = (key: string, values?: Record<string, string | number>) => {
+    let value = t(key, uiLanguage);
+    for (const [name, replacement] of Object.entries(values ?? {})) value = value.replaceAll(`{${name}}`, String(replacement));
+    return value;
+  };
   const whisperModels: SubtitleGenerationModel[] = ["small", "medium", "large-v3"];
   const gentleShortcutInputId = "gentle-shortcut-key";
   const [gentleShortcutDraft, setGentleShortcutDraft] = useState("");
@@ -155,7 +168,7 @@ export function SettingsPage({
           model,
           available: false,
           modelPath: null,
-          message: "Unable to check model status.",
+          message: tr("settings.modelStatusUnavailable"),
         }))
       );
     } finally {
@@ -184,9 +197,9 @@ export function SettingsPage({
         })
       );
       setGentleShortcutDraft(nextShortcut);
-      setGentleSaveStatus({ message: "Saved!", tone: "success" });
+      setGentleSaveStatus({ message: tr("settings.savedExclaim"), tone: "success" });
     } catch (e) {
-      setGentleSaveStatus({ message: "Failed to save", tone: "error" });
+      setGentleSaveStatus({ message: tr("settings.saveFailed"), tone: "error" });
     }
   };
 
@@ -215,17 +228,13 @@ export function SettingsPage({
 
         {/* ── Web posters ── */}
         <div className="panel">
-          <p className="eyebrow">Web posters</p>
-          <h3>Online metadata</h3>
+          <p className="eyebrow">{tr("settings.webPostersEyebrow")}</p>
+          <h3>{tr("settings.onlineMetadata")}</h3>
           <p className="subtle">
-            The app now generates local poster frames from your video files first,
-            then follows the metadata source profile below. Favored JAV sources
-            include javdatabase and JAVDB, while TMDB remains the optional
-            title-based fallback when you provide a v4 read access token.
-            Existing titles can be backfilled by running Scan saved folders.
+            {tr("settings.onlineMetadataHelp")}
           </p>
           <p className="subtle">
-            Get your token from{" "}
+            {tr("settings.tokenSource")}{" "}
             <a
               href="https://developer.themoviedb.org/docs/getting-started"
               rel="noreferrer"
@@ -233,11 +242,11 @@ export function SettingsPage({
             >
               TMDB Getting Started
             </a>
-            , then paste the v4 read access token below.
+            {tr("settings.tokenSourceTail")}
           </p>
           <div className="settings-form">
             <label className="form-field">
-              <span>TMDB v4 read access token</span>
+              <span>{tr("settings.tmdbTokenLabel")}</span>
               <input
                 className="search-input"
                 onChange={(event) =>
@@ -246,13 +255,13 @@ export function SettingsPage({
                     tmdbReadAccessToken: event.target.value,
                   }))
                 }
-                placeholder="Paste TMDB v4 read access token"
+                placeholder={tr("settings.tmdbTokenPlaceholder")}
                 type="password"
                 value={metadataDraft.tmdbReadAccessToken}
               />
             </label>
             <label className="form-field">
-              <span>Language</span>
+              <span>{tr("settings.metadataLanguage")}</span>
               <input
                 className="search-input"
                 onChange={(event) =>
@@ -267,7 +276,7 @@ export function SettingsPage({
               />
             </label>
             <label className="form-field">
-              <span>Region</span>
+              <span>{tr("settings.metadataRegion")}</span>
               <input
                 className="search-input"
                 onChange={(event) =>
@@ -282,7 +291,7 @@ export function SettingsPage({
               />
             </label>
             <label className="form-field">
-              <span>Metadata source profile</span>
+              <span>{tr("settings.sourceProfile")}</span>
               <select
                 className="search-input"
                 onChange={(event) =>
@@ -297,10 +306,10 @@ export function SettingsPage({
                 }
                 value={metadataDraft.sourceProfile}
               >
-                <option value="auto">Auto</option>
-                <option value="adult-first">Adult-first</option>
-                <option value="mainstream-first">Mainstream-first</option>
-                <option value="local-only">Local-only</option>
+                <option value="auto">{tr("settings.sourceAuto")}</option>
+                <option value="adult-first">{tr("settings.sourceAdultFirst")}</option>
+                <option value="mainstream-first">{tr("settings.sourceMainstreamFirst")}</option>
+                <option value="local-only">{tr("settings.sourceLocalOnly")}</option>
               </select>
             </label>
             <label className="toggle-field">
@@ -314,7 +323,7 @@ export function SettingsPage({
                 }
                 type="checkbox"
               />
-              <span>Auto-fetch web posters after each file import</span>
+              <span>{tr("settings.autoFetchPosters")}</span>
             </label>
             <label className="toggle-field">
               <input
@@ -327,15 +336,10 @@ export function SettingsPage({
                 }
                 type="checkbox"
               />
-                <span>I will use TMDB only under its free non-commercial terms and provide attribution</span>
+                <span>{tr("settings.tmdbTerms")}</span>
               </label>
             <p className="subtle">
-              Auto keeps JAV-style ID lookups first (javdatabase, then javbus) when
-              the app can detect one, then falls back to keyless title search via
-              IMDb's public suggestion endpoint. Mainstream-first prefers title
-              search first, while local-only skips all online metadata. TMDB needs
-              both a read token and the non-commercial checkbox — without them
-              every poster source stays keyless and TMDB is never contacted.
+              {tr("settings.sourceProfileHelp")}
             </p>
             <div className="inline-actions">
               <button
@@ -343,33 +347,28 @@ export function SettingsPage({
                 onClick={() => void onSaveMetadataSettings()}
                 type="button"
               >
-                Save metadata settings
+                {tr("settings.saveMetadata")}
               </button>
               <button
                 className="secondary-button"
                 onClick={() => void onBackfillPosters()}
                 type="button"
               >
-                Refresh missing posters
+                {tr("settings.refreshPosters")}
               </button>
             </div>
           </div>
           <p className="subtle">
-            TMDB is used only for the optional title-based fallback and is not endorsed
-            or certified by TMDB. Use TMDB only for content that complies with their
-            terms and attribution requirements. The other poster sources — local frame
-            capture, javdatabase, JAVDB, javbus, and IMDb's public suggestion
-            endpoint — need no API key and no token.
+            {tr("settings.tmdbDisclaimer")}
           </p>
         </div>
 
         {/* ── Naming setup ── */}
         <div className="panel">
-          <p className="eyebrow">Naming setup</p>
-          <h3>Choose your folder and file structure</h3>
+          <p className="eyebrow">{tr("settings.namingEyebrow")}</p>
+          <h3>{tr("settings.namingHeading")}</h3>
           <p className="subtle">
-            Use the tokens below to build your own layout. Save once, then
-            new imports and future library moves will follow it automatically.
+            {tr("settings.namingHelp")}
           </p>
           <div className="settings-form">
             <div className="inline-actions">
@@ -378,7 +377,7 @@ export function SettingsPage({
                 onClick={() => applyOrganizationPreset({ ...DEFAULT_ORGANIZATION_SETTINGS })}
                 type="button"
               >
-                Use default
+                {tr("settings.useDefault")}
               </button>
               <button
                 className="ghost-button"
@@ -393,7 +392,7 @@ export function SettingsPage({
                 }
                 type="button"
               >
-                ID + title preset
+                {tr("settings.idTitlePreset")}
               </button>
             </div>
 
@@ -411,11 +410,11 @@ export function SettingsPage({
             </div>
 
             <p className="subtle">
-              Click a token to insert it into the field you last selected.
+              {tr("settings.tokenBankHelp")}
             </p>
 
             <label className="form-field">
-              <span>Normal path template</span>
+              <span>{tr("settings.normalPathTemplate")}</span>
               <input
                 className="search-input template-input"
                 onChange={(event) =>
@@ -432,7 +431,7 @@ export function SettingsPage({
             </label>
 
             <label className="form-field">
-              <span>Gentle path template</span>
+              <span>{tr("settings.gentlePathTemplate")}</span>
               <input
                 className="search-input template-input"
                 onChange={(event) =>
@@ -449,7 +448,7 @@ export function SettingsPage({
             </label>
 
             <label className="form-field">
-              <span>File name template</span>
+              <span>{tr("settings.fileNameTemplate")}</span>
               <input
                 className="search-input template-input"
                 onChange={(event) =>
@@ -466,12 +465,11 @@ export function SettingsPage({
             </label>
 
             <div className="template-preview-card">
-              <span className="label">Preview with the current selected title</span>
-              <code>Normal: {organizationPreview.normalPath}</code>
-              <code>Gentle: {organizationPreview.gentlePath}</code>
+              <span className="label">{tr("settings.previewLabel")}</span>
+              <code>{tr("settings.previewNormal", { path: organizationPreview.normalPath })}</code>
+              <code>{tr("settings.previewGentle", { path: organizationPreview.gentlePath })}</code>
               <code>
-                Files: {organizationPreview.fileName}.mp4 / {organizationPreview.fileName}.nfo /{" "}
-                {organizationPreview.fileName}.srt
+                {tr("settings.previewFiles", { name: organizationPreview.fileName })}
               </code>
             </div>
 
@@ -481,7 +479,7 @@ export function SettingsPage({
                 onClick={() => void onSaveOrganizationSettings()}
                 type="button"
               >
-                Save naming setup
+                {tr("settings.saveNaming")}
               </button>
             </div>
           </div>
@@ -489,16 +487,12 @@ export function SettingsPage({
 
         {/* ── Library storage ── */}
         <div className="panel">
-          <p className="eyebrow">Library storage</p>
-          <h3>Where files are kept</h3>
-          <p className="subtle">
-            Set a base folder for each library. Files will be moved here when "Move / Rename"
-            is enabled during scan. Supports internal drives and external drives.
-            Leave blank to keep files in their original location.
-          </p>
+          <p className="eyebrow">{tr("settings.storageEyebrow")}</p>
+          <h3>{tr("settings.storageHeading")}</h3>
+          <p className="subtle">{tr("settings.storageHelp")}</p>
           <div className="settings-form">
             <div className="form-field">
-              <span>Normal library base path</span>
+              <span>{tr("settings.normalBasePath")}</span>
               <div className="path-picker-row">
                 <input
                   className="search-input"
@@ -508,7 +502,7 @@ export function SettingsPage({
                       normalLibraryPath: event.target.value,
                     }))
                   }
-                  placeholder="e.g. D:\Library\Normal or leave blank"
+                  placeholder={tr("settings.pathPlaceholder", { path: "D:\\Library\\Normal" })}
                   type="text"
                   value={organizationDraft.normalLibraryPath}
                 />
@@ -525,7 +519,7 @@ export function SettingsPage({
                   }}
                   type="button"
                 >
-                  Browse…
+                  {tr("settings.browse")}
                 </button>
                 {organizationDraft.normalLibraryPath && (
                   <button
@@ -538,13 +532,13 @@ export function SettingsPage({
                     }
                     type="button"
                   >
-                    Clear
+                    {tr("settings.clear")}
                   </button>
                 )}
               </div>
             </div>
             <div className="form-field">
-              <span>Gentle library base path</span>
+              <span>{tr("settings.gentleBasePath")}</span>
               <div className="path-picker-row">
                 <input
                   className="search-input"
@@ -554,7 +548,7 @@ export function SettingsPage({
                       gentleLibraryPath: event.target.value,
                     }))
                   }
-                  placeholder="e.g. E:\Library\Gentle or leave blank"
+                  placeholder={tr("settings.pathPlaceholder", { path: "E:\\Library\\Gentle" })}
                   type="text"
                   value={organizationDraft.gentleLibraryPath}
                 />
@@ -571,7 +565,7 @@ export function SettingsPage({
                   }}
                   type="button"
                 >
-                  Browse…
+                  {tr("settings.browse")}
                 </button>
                 {organizationDraft.gentleLibraryPath && (
                   <button
@@ -584,7 +578,7 @@ export function SettingsPage({
                     }
                     type="button"
                   >
-                    Clear
+                    {tr("settings.clear")}
                   </button>
                 )}
               </div>
@@ -595,7 +589,7 @@ export function SettingsPage({
                 onClick={() => void onSaveOrganizationSettings()}
                 type="button"
               >
-                Save library paths
+                {tr("settings.saveLibraryPaths")}
               </button>
             </div>
           </div>
@@ -604,11 +598,11 @@ export function SettingsPage({
 
         {/* ── Gentle mode security ── */}
         <div className="panel">
-          <p className="eyebrow">Gentle mode security</p>
-          <h3>In-app unlock shortcut</h3>
+          <p className="eyebrow">{tr("settings.gentleSecurityEyebrow")}</p>
+          <h3>{tr("settings.gentleSecurityHeading")}</h3>
           <div className="settings-form">
             <label className="form-field" htmlFor={gentleShortcutInputId}>
-              <span>Shortcut key</span>
+              <span>{tr("settings.shortcutKey")}</span>
               <input
                 id={gentleShortcutInputId}
                 type="text"
@@ -617,16 +611,14 @@ export function SettingsPage({
                 onChange={e => setGentleShortcutDraft(e.target.value)}
               />
             </label>
-            <p className="subtle">
-              This shortcut only works while MLA+ is focused. It does not register outside the app.
-            </p>
+            <p className="subtle">{tr("settings.shortcutHelp")}</p>
             <div className="inline-actions">
               <button
                 className="primary-button"
                 type="button"
                 onClick={handleSaveGentleShortcut}
               >
-                Save unlock shortcut
+                {tr("settings.saveUnlockShortcut")}
               </button>
               <span
                 className={`gentle-save-status${gentleSaveStatus?.tone === "error" ? " is-error" : ""}`}
@@ -639,37 +631,35 @@ export function SettingsPage({
         </div>
 
         <div className="panel">
-          <p className="eyebrow">Subtitle translation</p>
-          <h3>Translation provider</h3>
-          <p className="subtle">Google Cloud Translation requires an API key enabled for Cloud Translation. The key is encrypted with OS-backed secure storage and is never sent to the renderer after saving. Google may charge for usage.</p>
+          <p className="eyebrow">{tr("settings.subtitleTranslationEyebrow")}</p>
+          <h3>{tr("settings.translationProviderHeading")}</h3>
+          <p className="subtle">{tr("settings.translationHelp")}</p>
           <div className="settings-form">
             <label className="form-field">
-              <span>Default provider</span>
+              <span>{tr("settings.defaultProvider")}</span>
               <select className="search-input" value={translationProviderDraft} onChange={(event) => setTranslationProviderDraft(event.target.value as SubtitleTranslationProvider)}>
-                <option value="local">Local M2M100 (offline, no key)</option>
-                <option value="google">Google Cloud Translation</option>
+                <option value="local">{tr("settings.providerLocal")}</option>
+                <option value="google">{tr("settings.providerGoogle")}</option>
               </select>
             </label>
             <label className="form-field">
-              <span>Google Cloud API key {hasGoogleApiKey ? "(saved)" : "(not configured)"}</span>
-              <input className="search-input" type="password" autoComplete="new-password" value={googleApiKeyDraft} onChange={(event) => setGoogleApiKeyDraft(event.target.value)} placeholder="Paste API key to replace or add" />
+              <span>{hasGoogleApiKey ? tr("settings.googleApiKeySaved") : tr("settings.googleApiKeyMissing")}</span>
+              <input className="search-input" type="password" autoComplete="new-password" value={googleApiKeyDraft} onChange={(event) => setGoogleApiKeyDraft(event.target.value)} placeholder={tr("settings.googleApiKeyPlaceholder")} />
             </label>
             <div className="inline-actions">
-              <button className="ghost-button" type="button" disabled={!hasGoogleApiKey} onClick={async () => { const settings = await window.desktopApi.saveSubtitleTranslationSettings({ provider: translationProviderDraft, clearGoogleApiKey: true }); setHasGoogleApiKey(settings.hasGoogleApiKey); setTranslationSettingsMessage("Saved; API key removed."); }}>Remove saved Google API key</button>
+              <button className="ghost-button" type="button" disabled={!hasGoogleApiKey} onClick={async () => { const settings = await window.desktopApi.saveSubtitleTranslationSettings({ provider: translationProviderDraft, clearGoogleApiKey: true }); setHasGoogleApiKey(settings.hasGoogleApiKey); setTranslationSettingsMessage(tr("settings.keyRemoved")); }}>{tr("settings.removeGoogleKey")}</button>
             </div>
             <div className="inline-actions">
-              <button className="primary-button" type="button" onClick={async () => { try { const settings = await window.desktopApi.saveSubtitleTranslationSettings({ provider: translationProviderDraft, googleApiKey: googleApiKeyDraft }); setHasGoogleApiKey(settings.hasGoogleApiKey); setGoogleApiKeyDraft(""); setTranslationSettingsMessage("Translation settings saved."); } catch (error) { setTranslationSettingsMessage(error instanceof Error ? error.message : "Could not save translation settings."); } }}>Save translation settings</button>
+              <button className="primary-button" type="button" onClick={async () => { try { const settings = await window.desktopApi.saveSubtitleTranslationSettings({ provider: translationProviderDraft, googleApiKey: googleApiKeyDraft }); setHasGoogleApiKey(settings.hasGoogleApiKey); setGoogleApiKeyDraft(""); setTranslationSettingsMessage(tr("settings.translationSaved")); } catch (error) { setTranslationSettingsMessage(error instanceof Error ? error.message : tr("settings.translationSaveFailed")); } }}>{tr("settings.saveTranslation")}</button>
               <span className="subtle" role="status">{translationSettingsMessage}</span>
             </div>
           </div>
         </div>
 
         <div className="panel">
-          <p className="eyebrow">Whisper models</p>
-          <h3>Sub-Gen model cache</h3>
-          <p className="subtle">
-            Check which local Whisper models are ready before starting subtitle generation.
-          </p>
+          <p className="eyebrow">{tr("settings.whisperEyebrow")}</p>
+          <h3>{tr("settings.subgenHeading")}</h3>
+          <p className="subtle">{tr("settings.whisperHelp")}</p>
           <div className="inline-actions" style={{ marginBottom: "0.75rem" }}>
             <button
               className="secondary-button"
@@ -677,7 +667,7 @@ export function SettingsPage({
               onClick={() => void refreshSubtitleModelStatuses()}
               type="button"
             >
-              {isRefreshingSubtitleModels ? "Refreshing..." : "Refresh model status"}
+              {isRefreshingSubtitleModels ? tr("settings.refreshing") : tr("settings.refreshModelStatus")}
             </button>
           </div>
           <div className="home-status-list" style={{ marginTop: 0 }}>
@@ -685,7 +675,7 @@ export function SettingsPage({
               <div key={status.model}>
                 <strong>{status.model}</strong>
                 <span>
-                  {status.available ? "Installed" : status.message ?? "Not installed"}
+                  {status.available ? tr("settings.installed") : status.message ?? tr("settings.notInstalled")}
                 </span>
                 {status.modelPath && (
                   <span>{status.modelPath}</span>
@@ -694,8 +684,8 @@ export function SettingsPage({
             ))}
             {subtitleModelStatuses.length === 0 && (
               <div>
-                <strong>Status</strong>
-                <span>{isRefreshingSubtitleModels ? "Checking models..." : "No model status loaded yet."}</span>
+                <strong>{tr("settings.status")}</strong>
+                <span>{isRefreshingSubtitleModels ? tr("settings.checkingModels") : tr("settings.noModelStatus")}</span>
               </div>
             )}
           </div>
@@ -703,12 +693,9 @@ export function SettingsPage({
 
         {/* ── Share ── */}
         <div className="panel">
-          <p className="eyebrow">Devices</p>
-          <h3>Share this app</h3>
-          <p className="subtle">
-            Stream the Normal library to a phone or another computer on the same Wi-Fi.
-            Files stay in their original folders.
-          </p>
+          <p className="eyebrow">{tr("settings.devicesEyebrow")}</p>
+          <h3>{tr("settings.shareHeading")}</h3>
+          <p className="subtle">{tr("settings.shareHelp")}</p>
           <div data-device-share-slot />
         </div>
 
@@ -717,8 +704,8 @@ export function SettingsPage({
 
         {/* ── Appearance ── */}
         <div className="panel">
-          <p className="eyebrow">Appearance</p>
-          <h3>Theme</h3>
+          <p className="eyebrow">{tr("settings.appearanceEyebrow")}</p>
+          <h3>{tr("settings.themeHeading")}</h3>
           <div className="settings-form">
             <label className="toggle-field">
               <input
@@ -726,26 +713,22 @@ export function SettingsPage({
                 onChange={(event) => setThemeModeDraft(event.target.checked ? "light" : "dark")}
                 type="checkbox"
               />
-              <span>Use light theme</span>
+              <span>{tr("settings.useLightTheme")}</span>
             </label>
             <label className="form-field">
-              <span>Display name</span>
+              <span>{tr("settings.displayName")}</span>
               <input
                 className="search-input"
                 maxLength={60}
                 onChange={(event) => setDisplayNameDraft(event.target.value)}
-                placeholder="Shown in the top bar"
+                placeholder={tr("settings.displayNamePlaceholder")}
                 type="text"
                 value={displayNameDraft}
               />
             </label>
             <div className="form-field">
-              <span>Movie tile labels</span>
-              <p className="subtle">
-                Tick every metadata line a library card should show. Title is always on
-                and becomes the headline; the rest print as rows underneath, in the
-                order listed here.
-              </p>
+              <span>{tr("settings.movieTileLabels")}</span>
+              <p className="subtle">{tr("settings.tileLabelsHelp")}</p>
               <ul className="label-field-list">
                 {MOVIE_LABEL_FIELDS.map((meta) => {
                   const index = movieLabelFieldsDraft.indexOf(meta.field);
@@ -770,25 +753,25 @@ export function SettingsPage({
                           }}
                           type="checkbox"
                         />
-                        <span>{meta.label}</span>
+                        <span>{tr(`labelField.${meta.field}.label`)}</span>
                       </label>
-                      {meta.hint && <small className="label-field-hint">{meta.hint}</small>}
+                      <small className="label-field-hint">{tr(`labelField.${meta.field}.hint`)}</small>
                       {checked && (
                         <span className="label-field-order">
                           <button
-                            aria-label={`Move ${meta.label} up`}
+                            aria-label={tr("settings.moveUpLabel", { label: tr(`labelField.${meta.field}.label`) })}
                             disabled={index === 0}
                             onClick={() => setMovieLabelFieldsDraft((current) => moveLabelField(current, index, -1))}
-                            title="Move up"
+                            title={tr("settings.moveUp")}
                             type="button"
                           >
                             ↑
                           </button>
                           <button
-                            aria-label={`Move ${meta.label} down`}
+                            aria-label={tr("settings.moveDownLabel", { label: tr(`labelField.${meta.field}.label`) })}
                             disabled={index === movieLabelFieldsDraft.length - 1}
                             onClick={() => setMovieLabelFieldsDraft((current) => moveLabelField(current, index, 1))}
-                            title="Move down"
+                            title={tr("settings.moveDown")}
                             type="button"
                           >
                             ↓
@@ -806,14 +789,14 @@ export function SettingsPage({
                   onClick={() => setMovieLabelFieldsDraft([...DEFAULT_MOVIE_LABEL_FIELDS])}
                   type="button"
                 >
-                  Reset to defaults
+                  {tr("settings.resetDefaults")}
                 </button>
                 <button
                   className="ghost-button"
                   onClick={() => setMovieLabelFieldsDraft([...MOVIE_LABEL_FIELDS.map((entry) => entry.field)])}
                   type="button"
                 >
-                  Select all
+                  {tr("settings.selectAll")}
                 </button>
               </div>
             </div>
@@ -823,21 +806,21 @@ export function SettingsPage({
                 onClick={() => void handleSaveDisplayName()}
                 type="button"
               >
-                {displayNameSaved ? "Saved!" : "Save display name"}
+                {displayNameSaved ? tr("settings.savedExclaim") : tr("settings.saveDisplayName")}
               </button>
               <button
                 className="primary-button"
                 onClick={() => void handleSaveMovieLabelFields()}
                 type="button"
               >
-                {movieLabelFieldsSaved ? "Saved!" : "Save movie labels"}
+                {movieLabelFieldsSaved ? tr("settings.savedExclaim") : tr("settings.saveMovieLabels")}
               </button>
               <button
                 className="primary-button"
                 onClick={() => void onSaveThemeMode()}
                 type="button"
               >
-                Save theme
+                {tr("settings.saveTheme")}
               </button>
             </div>
           </div>
@@ -845,11 +828,11 @@ export function SettingsPage({
 
         {/* ── Built-in player ── */}
         <div className="panel">
-          <p className="eyebrow">Built-in player</p>
-          <h3>Player settings</h3>
+          <p className="eyebrow">{tr("settings.playerEyebrow")}</p>
+          <h3>{tr("settings.playerHeading")}</h3>
           <div className="settings-form">
             <label>
-              Default volume ({Math.round(playerSettings.defaultVolume * 100)}%)
+              {tr("settings.defaultVolume", { percent: Math.round(playerSettings.defaultVolume * 100) })}
               <input
                 type="range" min={0} max={3} step={0.05}
                 value={playerSettings.defaultVolume}
@@ -859,7 +842,7 @@ export function SettingsPage({
               />
             </label>
             <label>
-              Subtitle font size ({playerSettings.subtitleFontSize}px)
+              {tr("settings.subtitleFontSize", { size: playerSettings.subtitleFontSize })}
               <input
                 type="range" min={12} max={48} step={1}
                 value={playerSettings.subtitleFontSize}
@@ -869,7 +852,7 @@ export function SettingsPage({
               />
             </label>
             <label>
-              Subtitle colour
+              {tr("settings.subtitleColor")}
               <input
                 type="color" value={playerSettings.subtitleColor}
                 onChange={(e) => setPlayerSettings((s) => ({ ...s, subtitleColor: e.target.value }))}
@@ -880,17 +863,17 @@ export function SettingsPage({
                 type="checkbox" checked={playerSettings.autoPlayNext}
                 onChange={(e) => setPlayerSettings((s) => ({ ...s, autoPlayNext: e.target.checked }))}
               />
-              Auto-play next movie
+              {tr("settings.autoPlayNext")}
             </label>
             <label style={{ display: "flex", gap: "0.5rem", alignItems: "center" }}>
               <input
                 type="checkbox" checked={playerSettings.rememberPosition}
                 onChange={(e) => setPlayerSettings((s) => ({ ...s, rememberPosition: e.target.checked }))}
               />
-              Remember playback position
+              {tr("settings.rememberPosition")}
             </label>
             <label>
-              Video filter preset
+              {tr("settings.videoFilterPreset")}
               <select
                 value={playerSettings.videoFilterPreset}
                 onChange={(e) =>
@@ -900,16 +883,16 @@ export function SettingsPage({
                   }))
                 }
               >
-                <option value="none">None</option>
-                <option value="vivid">Vivid</option>
-                <option value="warm">Warm</option>
-                <option value="cool">Cool</option>
-                <option value="mono">Mono</option>
-                <option value="sepia">Sepia</option>
+                <option value="none">{tr("settings.filterNone")}</option>
+                <option value="vivid">{tr("settings.filterVivid")}</option>
+                <option value="warm">{tr("settings.filterWarm")}</option>
+                <option value="cool">{tr("settings.filterCool")}</option>
+                <option value="mono">{tr("settings.filterMono")}</option>
+                <option value="sepia">{tr("settings.filterSepia")}</option>
               </select>
             </label>
             <label>
-              Filter strength ({playerSettings.videoFilterStrength}%)
+              {tr("settings.filterStrength", { percent: playerSettings.videoFilterStrength })}
               <input
                 type="range"
                 min={0}
@@ -930,11 +913,17 @@ export function SettingsPage({
                   setPlayerVolume(playerSettings.defaultVolume);
                 }}
               >
-                Save player settings
+                {tr("settings.savePlayer")}
               </button>
             </div>
           </div>
         </div>
+
+        {/* ── Small backup (catalog snapshot) ── */}
+        <CatalogSnapshotSection />
+
+        {/* ── Back up all movies ── */}
+        <LibraryBackupSection selectedIds={selectedMovieIds} />
 
         {/* ── Library health ── */}
         <LibraryHealthSection />
@@ -944,44 +933,43 @@ export function SettingsPage({
 
         {/* ── System ── */}
         <div className="panel">
-          <p className="eyebrow">System</p>
-          <h3>App state</h3>
+          <p className="eyebrow">{tr("settings.systemEyebrow")}</p>
+          <h3>{tr("settings.appStateHeading")}</h3>
           <ul className="plain-list">
-            <li>Platform: {appState.platform}</li>
-            <li>Version: {appState.version}</li>
-            <li>Build: {BUILD_STAMP}</li>
-            <li>Gentle unlocked: {appState.gentleUnlocked ? "Yes" : "No"}</li>
-            <li>Default in-app unlock shortcut: Ctrl+Alt+D</li>
+            <li>{tr("settings.platform", { platform: appState.platform })}</li>
+            <li>{tr("settings.version", { version: appState.version })}</li>
+            <li>{tr("settings.build", { build: BUILD_STAMP })}</li>
+            <li>{tr("settings.gentleUnlockedState", { state: appState.gentleUnlocked ? tr("settings.yes") : tr("settings.no") })}</li>
+            <li>{tr("settings.defaultShortcut", { shortcut: "Ctrl+Alt+D" })}</li>
           </ul>
         </div>
 
         {/* ── Library roots ── */}
         <div className="panel">
-          <p className="eyebrow">Library roots</p>
-          <h3>Normal</h3>
+          <p className="eyebrow">{tr("settings.libraryRootsEyebrow")}</p>
+          <h3>{tr("library.normal")}</h3>
           <ul className="plain-list">
             {appState.roots.normal.length > 0 ? (
               appState.roots.normal.map((root) => <li key={root}>{root}</li>)
             ) : (
-              <li>No normal roots configured.</li>
+              <li>{tr("settings.noNormalRoots")}</li>
             )}
           </ul>
-          <h3>Gentle</h3>
+          <h3>{tr("library.gentle")}</h3>
           <ul className="plain-list">
             {appState.roots.gentle.length > 0 ? (
               appState.roots.gentle.map((root) => <li key={root}>{root}</li>)
             ) : (
-              <li>No gentle roots configured.</li>
+              <li>{tr("settings.noGentleRoots")}</li>
             )}
           </ul>
         </div>
 
         {/* ── Subtitle Directories ── */}
         <div className="panel">
-          <p className="eyebrow">Subtitle folders</p>
+          <p className="eyebrow">{tr("settings.subtitleFoldersEyebrow")}</p>
           <p className="subtle" style={{ marginBottom: "0.75rem" }}>
-            Add folders that contain .srt / .ass / .vtt files. "Scan subtitles" will match them
-            to movies in your library by video ID and import them automatically.
+            {tr("settings.subtitleFoldersHelp")}
           </p>
           <ul className="plain-list" style={{ marginBottom: "0.75rem" }}>
             {appState.subtitleDirs.length > 0 ? (
@@ -989,6 +977,7 @@ export function SettingsPage({
                 <li key={dir} style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
                   <span style={{ flex: 1, wordBreak: "break-all" }}>{dir}</span>
                   <button
+                    aria-label={tr("settings.removeSubtitleDir", { dir })}
                     className="ghost-button"
                     type="button"
                     onClick={() => void onRemoveSubtitleDir(dir)}
@@ -996,7 +985,7 @@ export function SettingsPage({
                 </li>
               ))
             ) : (
-              <li className="muted-inline">No subtitle directories configured.</li>
+              <li className="muted-inline">{tr("settings.noSubtitleDirs")}</li>
             )}
           </ul>
           <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", alignItems: "center" }}>
@@ -1005,7 +994,7 @@ export function SettingsPage({
               type="button"
               onClick={() => void onAddSubtitleDir()}
             >
-              + Add Directory
+              {tr("settings.addDirectory")}
             </button>
             <button
               className="primary-button"
@@ -1013,27 +1002,27 @@ export function SettingsPage({
               disabled={subtitleScanRunning || appState.subtitleDirs.length === 0}
               onClick={() => void onRunSubtitleScan()}
             >
-              {subtitleScanRunning ? "Scanning…" : "Scan subtitles"}
+              {subtitleScanRunning ? tr("settings.scanning") : tr("settings.scanSubtitles")}
             </button>
           </div>
           {subtitleScanResult && (
             <div className="subtitle-scan-result">
-              <strong>Scan complete</strong> — {subtitleScanResult.total} files found ·{" "}
-              <span style={{ color: "var(--success, #4caf50)" }}>{subtitleScanResult.matched} matched</span> ·{" "}
-              {subtitleScanResult.unmatched} unmatched · {subtitleScanResult.skipped} skipped
+              <strong>{tr("settings.scanComplete")}</strong> — {tr("settings.scanFilesFound", { count: subtitleScanResult.total })} ·{" "}
+              <span style={{ color: "var(--success, #4caf50)" }}>{tr("settings.scanMatched", { count: subtitleScanResult.matched })}</span> ·{" "}
+              {tr("settings.scanUnmatched", { count: subtitleScanResult.unmatched })} · {tr("settings.scanSkipped", { count: subtitleScanResult.skipped })}
             </div>
           )}
         </div>
 
         {/* ── Architecture ── */}
         <div className="panel">
-          <p className="eyebrow">Architecture</p>
-          <h3>Main process responsibilities</h3>
+          <p className="eyebrow">{tr("settings.architectureEyebrow")}</p>
+          <h3>{tr("settings.architectureHeading")}</h3>
           <ul className="plain-list">
-            <li>Scan folders, rename, and move files</li>
-            <li>Own SQLite source-of-truth records</li>
-            <li>Fetch poster metadata from the web as a second step</li>
-            <li>Expose only secure IPC methods through preload</li>
+            <li>{tr("settings.archScan")}</li>
+            <li>{tr("settings.archSqlite")}</li>
+            <li>{tr("settings.archPosters")}</li>
+            <li>{tr("settings.archIpc")}</li>
           </ul>
         </div>
 

@@ -1,5 +1,7 @@
 import { useEffect, useRef } from "react";
 import type React from "react";
+import { t } from "../../../shared/uiStrings";
+import { useUiPreferences } from "../hooks/useUiPreferences";
 
 interface PinPromptDialogProps {
   pinInput: string;
@@ -10,6 +12,8 @@ interface PinPromptDialogProps {
 
 export function PinPromptDialog({ pinInput, onPinChange, onUnlock, onClose }: PinPromptDialogProps) {
   const inputRef = useRef<HTMLInputElement>(null);
+  const { uiLanguage } = useUiPreferences();
+  const tr = (key: string) => t(key, uiLanguage);
 
   // Focus the PIN field on open so the shortcut flow (Ctrl+Shift+P) is
   // type-the-code immediately; Escape cancels like the other dialogs.
@@ -30,7 +34,7 @@ export function PinPromptDialog({ pinInput, onPinChange, onUnlock, onClose }: Pi
   return (
     <div className="modal-backdrop">
       <div
-        aria-label="Enter Gentle mode PIN"
+        aria-label={tr("dialog.enterPin")}
         aria-modal="true"
         className="modal-card"
         role="dialog"
@@ -41,7 +45,7 @@ export function PinPromptDialog({ pinInput, onPinChange, onUnlock, onClose }: Pi
           maxLength={4}
           onChange={(event) => onPinChange(event.target.value)}
           onKeyDown={handleKeyDown}
-          placeholder="Enter PIN"
+          placeholder={tr("dialog.pinPlaceholder")}
           ref={inputRef}
           type="password"
           value={pinInput}
@@ -53,14 +57,14 @@ export function PinPromptDialog({ pinInput, onPinChange, onUnlock, onClose }: Pi
             type="button"
             disabled={pinInput.length !== 4}
           >
-            Unlock
+            {tr("dialog.unlock")}
           </button>
           <button
             className="ghost-button"
             onClick={onClose}
             type="button"
           >
-            Cancel
+            {tr("common.cancel")}
           </button>
         </div>
       </div>

@@ -34,6 +34,7 @@ export function useLibraryActions({
       setSelectedIds(ids);
       setStatusMessage(`${ids.length} ${mode === "gentle" ? "Gentle" : "Normal"} videos selected across the library.`);
     } catch (error) {
+      if (request !== selectionRequest.current) return;
       setStatusMessage(error instanceof Error ? error.message : "Could not select this library mode.");
     }
   }
@@ -61,14 +62,48 @@ export function useLibraryActions({
     return moveSelection(selectedIds, mode, true);
   }
 
-  function selectMissingPosterTitles(): void {
-    const missingIds = movies.filter((movie) => !movie.posterUrl).map((movie) => movie.id);
-    setSelectedIds(missingIds);
-    setStatusMessage(
-      missingIds.length > 0
-        ? `${missingIds.length} title${missingIds.length === 1 ? "" : "s"} without posters selected.`
-        : "Every visible title already has a poster."
-    );
+  /** Move an explicit id list between library modes (used by the drag panel). */
+  function moveIds(ids: string[], mode: LibraryMode): Promise<void> {
+    return moveSelection(ids, mode, ids.length > 1);
+  }
+
+  /** Move an explicit id list into a user-picked folder (used by the drag panel). */
+  async function moveIdsToFolder(ids: string[]): Promise<void> {
+    if (!desktopApi || ids.length === 0 || !desktopApi.moveMoviesToFolder) return;
+    try {
+      const result = await desktopApi.moveMoviesToFolder(ids);
+      if (result.cancelled) return;
+      const moved = new Set(result.moved);
+      setSelectedIds(current => current.filter(id => !moved.has(id)));
+      await refreshMovies(deferredSearch);
+      setStatusMessage(
+        `${result.moved.length} moved to folder${result.skipped ? ` · ${result.skipped} already there` : ""}${result.failed.length ? ` · ${result.failed.length} failed` : ""}.`
+      );
+    } catch (error) {
+      setStatusMessage(error instanceof Error ? error.message : "Could not move the selected movies.");
+    }
+  }
+
+  // Covers the whole library, not just the page currently loaded into the grid.
+  // The grid is paged, so reading `movies` alone silently misses every title
+  // past the first page.
+  async function selectMissingPosterTitles(): Promise<void> {
+    if (!desktopApi) return;
+    const request = ++selectionRequest.current;
+    try {
+      const all = await desktopApi.listAllMovies();
+      if (request !== selectionRequest.current) return;
+      const missingIds = all.filter((movie) => !movie.posterUrl).map((movie) => movie.id);
+      setSelectedIds(missingIds);
+      setStatusMessage(
+        missingIds.length > 0
+          ? `${missingIds.length} title${missingIds.length === 1 ? "" : "s"} without posters selected across the library.`
+          : "Every title already has a poster."
+      );
+    } catch (error) {
+      if (request !== selectionRequest.current) return;
+      setStatusMessage(error instanceof Error ? error.message : "Could not look up titles without posters.");
+    }
   }
 
   async function handlePickLibraryFolder(): Promise<string | undefined> {
@@ -81,6 +116,8 @@ export function useLibraryActions({
     selectAllMode,
     handleMoveOne,
     handleBatchMove,
+    moveIds,
+    moveIdsToFolder,
     selectMissingPosterTitles,
     handlePickLibraryFolder,
   };

@@ -1,6 +1,14 @@
 import type { ActressMetadataRescanSummary, LibraryMoveResult, FtsHealth, RelinkMissingResult } from "../../shared/contracts";
 import type {
   AppShellState,
+  BackupManifestResult,
+  CatalogSnapshotFile,
+  CatalogSnapshotInspectResult,
+  CatalogSnapshotRestoreResult,
+  CatalogSnapshotWriteResult,
+  BackupProgress,
+  BackupResult,
+  BackupSummary,
   ConvertVideoResult,
   GuardsChainSegmentsResult,
   GuardsChainState,
@@ -87,6 +95,7 @@ declare global {
       selectMovieModeIds: (mode: LibraryMode) => Promise<string[]>;
       removeMovies: (ids: string[], action: "library" | "trash" | "delete-permanently") => Promise<{ removed: string[]; failed: Array<{ id: string; error: string }>; cancelled: boolean }>;
       removeNoPosterNonAvMovies: () => Promise<{ removed: string[]; failed: Array<{ id: string; error: string }>; cancelled: boolean }>;
+      removePortraitMovies: () => Promise<{ removed: string[]; failed: Array<{ id: string; error: string }>; cancelled: boolean; ids: string[]; total: number; probed: number; missing: number; unreadable: number }>;
       sweepMissingMovies: () => Promise<MovieRecord[]>;
       forgetMissingMovie: (movieId: string) => Promise<{ deleted: boolean }>;
       relinkMissingMovie: (movieId: string) => Promise<RelinkMissingResult>;
@@ -139,6 +148,17 @@ declare global {
       removeSubtitleDir: (dir: string) => Promise<AppShellState>;
       scanSubtitleDirs: () => Promise<SubtitleScanResult>;
       addVideoFiles: () => Promise<{ added: number; skipped: number }>;
+      backupSummary: (movieIds?: string[]) => Promise<BackupSummary>;
+      backupPickDestination: () => Promise<string | null>;
+      backupRun: (request: { destination: string; movieIds?: string[] }) => Promise<BackupResult>;
+      backupExportManifest: (request: { destination: string; movieIds?: string[] }) => Promise<BackupManifestResult>;
+      backupCancel: () => Promise<{ cancelled: boolean }>;
+      snapshotWrite: (request: { destination?: string; fileName?: string }) => Promise<CatalogSnapshotWriteResult>;
+      snapshotList: (folder: string) => Promise<CatalogSnapshotFile[]>;
+      snapshotInspect: (file: string) => Promise<CatalogSnapshotInspectResult>;
+      snapshotRestore: (file: string) => Promise<CatalogSnapshotRestoreResult>;
+      pickSnapshotFile: () => Promise<string | null>;
+      onBackupProgress: (handler: (progress: BackupProgress) => void) => () => void;
       generateSubtitleForMovie: (movieId: string, options: SubtitleGenerationOptions) => Promise<SubtitleGenerationResult>;
       getSubgenRuntimeStatus: () => Promise<SubgenRuntimeStatus>;
       getSubtitleModelAvailability: (model: SubtitleGenerationOptions["model"]) => Promise<SubtitleModelAvailability>;

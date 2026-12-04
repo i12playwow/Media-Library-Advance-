@@ -4,6 +4,7 @@ import { DEFAULT_MOVIE_LABEL_FIELDS, buildMovieLabel } from "../../../shared/mov
 import { resolveMovieTitle } from "../../../shared/titleLanguage";
 import { PosterVisual } from "./PosterVisual";
 import { ActressBadgeRow } from "./ActressBadgeRow";
+import { t } from "../../../shared/uiStrings";
 import { useUiPreferences } from "../hooks/useUiPreferences";
 import { facesForMovie, type MovieActressIndex } from "../hooks/useMovieActressIndex";
 
@@ -62,8 +63,8 @@ function MovieIconTileComponent({
   labelFields,
   onDragStartMovie,
 }: MovieIconTileProps) {
-  const { titleLanguage } = useUiPreferences();
-  const { primary, details } = buildMovieLabel(labelFields ?? DEFAULT_MOVIE_LABEL_FIELDS, movie, titleLanguage);
+  const { titleLanguage, uiLanguage } = useUiPreferences();
+  const { primary, details } = buildMovieLabel(labelFields ?? DEFAULT_MOVIE_LABEL_FIELDS, movie, titleLanguage, uiLanguage);
   const headline = primary ?? resolveMovieTitle(movie, titleLanguage);
   // First detail row is normally the DVD ID — the one line that identifies a
   // title at icon size. Falls back to the first configured row that has text.
@@ -86,7 +87,7 @@ function MovieIconTileComponent({
         )}
         {onPlay && (
           <button
-            aria-label={`Play ${movie.title}`}
+            aria-label={`${uiLanguage === "zh" ? "播放" : "Play"} ${resolveMovieTitle(movie, titleLanguage)}`}
             className="tile-play"
             onClick={(event) => {
               event.stopPropagation();
@@ -95,14 +96,14 @@ function MovieIconTileComponent({
             onMouseDown={(event) => {
               event.stopPropagation();
             }}
-            title="Play"
+            title={uiLanguage === "zh" ? "播放" : "Play"}
             type="button"
           >
             <span aria-hidden="true">▶</span>
           </button>
         )}
         <button
-          aria-label={`Open details for ${movie.title}`}
+          aria-label={uiLanguage === "zh" ? `打开 ${resolveMovieTitle(movie, titleLanguage)} 的详情` : `Open details for ${resolveMovieTitle(movie, titleLanguage)}`}
           className="tile-expand"
           onClick={(event) => {
             event.stopPropagation();
@@ -111,7 +112,7 @@ function MovieIconTileComponent({
           onMouseDown={(event) => {
             event.stopPropagation();
           }}
-          title="Open full panel"
+          title={uiLanguage === "zh" ? "打开完整面板" : "Open full panel"}
           type="button"
         >
           <span aria-hidden="true">⤢</span>
@@ -143,10 +144,10 @@ function MovieIconTileComponent({
           <PosterVisual movie={movie} />
           {movie.subtitles.length > 0 && (
             <span
-              aria-label="Subtitles available"
+              aria-label={t("tile.subtitlesAvailable", uiLanguage)}
               className="subtitle-watermark"
               role="img"
-              title={`${movie.subtitles.length} subtitle file${movie.subtitles.length === 1 ? "" : "s"} detected`}
+              title={t(movie.subtitles.length === 1 ? "tile.subtitleFile" : "tile.subtitleFiles", uiLanguage).replace("{count}", String(movie.subtitles.length))}
             >
               CC
             </span>

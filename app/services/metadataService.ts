@@ -9,7 +9,8 @@ import type {
   MovieRecord,
   ScanProgress
 } from "../shared/contracts";
-import { expandVideoIdLookupCandidates, extractVideoId } from "../shared/videoId";
+import { expandVideoIdLookupCandidates, extractVideoId, extractVideoIdFromPath } from "../shared/videoId";
+import { isOrganizationSentinel } from "../shared/organizationTemplates";
 
 interface TmdbMovieResult {
   id: number;
@@ -108,7 +109,6 @@ export async function enrichMoviePoster(
   if (resolvedVideoId && movie.videoId !== resolvedVideoId) {
     database.updateMovieVideoId(movieId, resolvedVideoId);
   }
-
   const movieWithResolvedId: MovieRecord = {
     ...movie,
     videoId: resolvedVideoId
@@ -379,11 +379,26 @@ function scoreCandidate(
 function resolveMovieVideoId(
   movie: Pick<MovieRecord, "videoId" | "sourcePath" | "title">
 ): string | null {
+  // An ID recovered from the parent folder matters here: opaque filenames such
+  // as `snos-382-uncensored-leak/001011.mp4` carry their code only in the
+  // folder name, and without this the movie stays unidentifiable even though
+  // the code is sitting in its path.
   return (
-    movie.videoId ??
-    extractVideoId(path.basename(movie.sourcePath, path.extname(movie.sourcePath))) ??
+    normalizeStoredVideoId(movie.videoId) ??
+    extractVideoIdFromPath(movie.sourcePath) ??
     extractVideoId(movie.title)
   );
+}
+
+/**
+ * Returns a usable ID or null. Guards against sentinel / junk values that were
+ * written by earlier versions (e.g. a literal `DVD-ID` left in the column).
+ */
+function normalizeStoredVideoId(value: string | null | undefined): string | null {
+  const trimmed = (value ?? "").trim();
+  if (!trimmed) return null;
+  if (isOrganizationSentinel(trimmed)) return null;
+  return trimmed;
 }
 
 async function fetchPosterUrlByVideoId(videoId: string): Promise<string | null> {

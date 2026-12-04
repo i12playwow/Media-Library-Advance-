@@ -234,15 +234,19 @@ class DeviceShareServer {
 
 function registerDeviceSharing({ app, ipcMain, getDatabase, getWindow }) {
   const sharing = new DeviceShareServer(getDatabase());
-  for (const [name, action] of Object.entries({ state: () => sharing.state(), start: () => sharing.start(), stop: () => sharing.stop(), copy: text => {
+  // Channels are registered one by one with literal names: a loop building
+  // `device-share:${name}` would hide the surface from the IPC doc-drift lint.
+  const guard = (action) => (event, value) => {
+    if (event.sender !== getWindow()?.webContents) throw new Error('Unavailable outside the main app.');
+    return action(value);
+  };
+  ipcMain.handle('device-share:state', guard(() => sharing.state()));
+  ipcMain.handle('device-share:start', guard(() => sharing.start()));
+  ipcMain.handle('device-share:stop', guard(() => sharing.stop()));
+  ipcMain.handle('device-share:copy', guard((text) => {
     if (!sharing.state().urls.includes(text)) throw new Error('Sharing link is no longer active.');
     require('electron').clipboard.writeText(text);
-  } })) {
-    ipcMain.handle(`device-share:${name}`, (event, value) => {
-      if (event.sender !== getWindow()?.webContents) throw new Error('Unavailable outside the main app.');
-      return action(value);
-    });
-  }
+  }));
   app.on('before-quit', () => { void sharing.stop(); });
   return sharing;
 }

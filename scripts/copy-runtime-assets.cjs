@@ -1,6 +1,7 @@
 'use strict';
 const fs = require('node:fs');
 const path = require('node:path');
+const { build } = require('esbuild');
 const root = path.resolve(__dirname, '..');
 const serviceSource = path.join(root, 'app', 'services');
 const serviceTarget = path.join(root, 'dist', 'services');
@@ -15,4 +16,18 @@ for (const entry of fs.readdirSync(serviceSource, { withFileTypes: true })) {
 for (const folder of ['device-share', 'subtitle-workspace', 'panel-layout', 'browse-memory', 'browse-toolbar', 'in-app-browser']) {
   fs.cpSync(path.join(root, 'app', 'renderer', folder), path.join(root, 'dist', 'renderer', folder), { recursive: true });
 }
-console.log(`Copied ${copied} runtime services and renderer support assets.`);
+(async () => {
+  await build({
+    entryPoints: [path.join(root, 'app', 'renderer', 'device-share', 'desktop.js')],
+    bundle: true,
+    format: 'iife',
+    platform: 'browser',
+    outfile: path.join(root, 'dist', 'renderer', 'device-share', 'desktop.js'),
+    minify: true,
+    logLevel: 'warning'
+  });
+  console.log(`Copied ${copied} runtime services and renderer support assets.`);
+})().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});

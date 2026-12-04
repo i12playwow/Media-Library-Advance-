@@ -2,9 +2,9 @@
 // metadata lines a card shows (DVD ID, title, actresses, tags, studio…), so
 // the same movie renders differently on every install without any per-user
 // database writes — the choice is a settings value, the rendering is here.
-import { extractVideoId } from "./videoId";
+import { extractVideoId, extractVideoIdFromPath } from "./videoId";
 import { resolveMovieTitle } from "./titleLanguage";
-import type { TitleLanguage } from "./contracts";
+import type { TitleLanguage, UiLanguage } from "./contracts";
 
 export type MovieLabelField =
   | "dvd-id"
@@ -121,14 +121,46 @@ const SHORT_LABEL: Partial<Record<MovieLabelField, string>> = {
   "subtitle-count": "Subs"
 };
 
-function valueFor(field: MovieLabelField, movie: MovieLabelSource, titleLanguage: TitleLanguage): string {
+const CHINESE_LABEL: Record<MovieLabelField, string> = {
+  "dvd-id": "番号",
+  title: "片名",
+  "display-name": "显示名称",
+  actresses: "演员",
+  tags: "标签",
+  studio: "片商",
+  series: "系列",
+  year: "年份",
+  resolution: "分辨率",
+  filename: "文件名",
+  "library-mode": "媒体库模式",
+  "subtitle-count": "字幕",
+  "folder-path": "文件夹路径"
+};
+
+const FULL_LABEL: Record<MovieLabelField, string> = {
+  "dvd-id": "DVD ID",
+  title: "Title",
+  "display-name": "Display name",
+  actresses: "Actress",
+  tags: "Tag",
+  studio: "Studio",
+  series: "Series",
+  year: "Year",
+  resolution: "Resolution",
+  filename: "Filename",
+  "library-mode": "Library mode",
+  "subtitle-count": "Subtitles",
+  "folder-path": "Folder path"
+};
+
+function valueFor(field: MovieLabelField, movie: MovieLabelSource, titleLanguage: TitleLanguage, uiLanguage: UiLanguage): string {
   switch (field) {
     case "title":
       return resolveMovieTitle(movie, titleLanguage);
     case "display-name":
       return movie.displayName?.trim() ?? "";
     case "dvd-id":
-      return movie.videoId?.trim() || extractVideoId(movie.title ?? "") || extractVideoId(fileNameOf(movie.sourcePath)) || "";
+      return movie.videoId?.trim() || extractVideoId(movie.title ?? "") || extractVideoIdFromPath(movie.sourcePath) || "";
     case "actresses":
       return movie.actresses.filter(Boolean).join(", ");
     case "tags":
@@ -144,9 +176,9 @@ function valueFor(field: MovieLabelField, movie: MovieLabelSource, titleLanguage
     case "filename":
       return fileNameOf(movie.sourcePath);
     case "library-mode":
-      return movie.libraryMode === "gentle" ? "Gentle" : "Normal";
+      return movie.libraryMode === "gentle" ? (uiLanguage === "zh" ? "Gentle 模式" : "Gentle") : (uiLanguage === "zh" ? "普通模式" : "Normal");
     case "subtitle-count":
-      return movie.subtitles.length > 0 ? `${movie.subtitles.length} sub` : "";
+      return movie.subtitles.length > 0 ? `${movie.subtitles.length} ${uiLanguage === "zh" ? "个字幕" : "sub"}` : "";
     case "folder-path":
       return movie.sourcePath.split(/[\\/]/).slice(0, -1).join("\\");
     default:
@@ -161,12 +193,13 @@ function valueFor(field: MovieLabelField, movie: MovieLabelSource, titleLanguage
 export function buildMovieLabel(
   fields: readonly MovieLabelField[],
   movie: MovieLabelSource,
-  titleLanguage: TitleLanguage = "original"
+  titleLanguage: TitleLanguage = "original",
+  uiLanguage: UiLanguage = "en"
 ): MovieLabelParts {
   let primary: string | null = null;
   const details: MovieLabelParts["details"] = [];
   for (const field of normalizeMovieLabelFields(fields)) {
-    const value = valueFor(field, movie, titleLanguage).trim();
+    const value = valueFor(field, movie, titleLanguage, uiLanguage).trim();
     if (!value) {
       continue;
     }
@@ -179,7 +212,12 @@ export function buildMovieLabel(
       }
     }
     const meta = MOVIE_LABEL_FIELDS.find((entry) => entry.field === field);
-    details.push({ field, label: SHORT_LABEL[field] ?? meta?.label ?? field, value });
+    const englishLabel = SHORT_LABEL[field] ?? meta?.label ?? FULL_LABEL[field] ?? field;
+    details.push({
+      field,
+      label: uiLanguage === "zh" ? CHINESE_LABEL[field] ?? englishLabel : englishLabel,
+      value
+    });
   }
   return { primary, details };
 }

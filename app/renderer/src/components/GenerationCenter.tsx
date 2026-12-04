@@ -1,4 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { t } from "../../../shared/uiStrings";
+import { resolveMovieTitle } from "../../../shared/titleLanguage";
+import { useUiPreferences } from "../hooks/useUiPreferences";
 import type {
   MediaProcessingJob,
   MediaProcessingQueueState,
@@ -10,7 +13,8 @@ import type {
   SubtitleModelAvailability,
   SubtitleModelDownloadProgress,
   SubtitleModelDownloadResult,
-  SubtitleQueueOptions
+  SubtitleQueueOptions,
+  TitleLanguage
 } from "../../../shared/contracts";
 
 const OUTPUT_DIRECTORY_KEY = "mla-subgen-output-directory";
@@ -31,22 +35,22 @@ interface GenerationCenterProps {
   onSubtitleGenerated: () => Promise<void> | void;
 }
 
-const LANGUAGES: Array<{ value: SubtitleGenerationLanguage; label: string }> = [
-  { value: "ja", label: "Japanese" },
-  { value: "auto", label: "Auto detect" },
-  { value: "zh", label: "Chinese" }
+const LANGUAGES: Array<{ value: SubtitleGenerationLanguage; key: string }> = [
+  { value: "ja", key: "generation.languageJapanese" },
+  { value: "auto", key: "generation.languageAuto" },
+  { value: "zh", key: "generation.languageChinese" }
 ];
 
-const MODELS: Array<{ value: SubtitleGenerationModel; label: string; note: string }> = [
-  { value: "small", label: "Small", note: "Fast preview" },
-  { value: "medium", label: "Medium", note: "Balanced" },
-  { value: "large-v3", label: "Large v3", note: "Best accuracy" }
+const MODELS: Array<{ value: SubtitleGenerationModel; labelKey: string; noteKey: string }> = [
+  { value: "small", labelKey: "generation.modelSmall", noteKey: "generation.fastPreview" },
+  { value: "medium", labelKey: "generation.modelMedium", noteKey: "generation.balanced" },
+  { value: "large-v3", labelKey: "generation.modelLarge", noteKey: "generation.bestAccuracy" }
 ];
 
-const OUTPUT_MODES: Array<{ value: SubtitleGenerationOutputMode; label: string }> = [
-  { value: "library-default", label: "Next to the video" },
-  { value: "output-srt", label: "output.srt" },
-  { value: "custom-directory", label: "Custom folder" }
+const OUTPUT_MODES: Array<{ value: SubtitleGenerationOutputMode; key: string }> = [
+  { value: "library-default", key: "generation.nextToVideo" },
+  { value: "output-srt", key: "output.srt" },
+  { value: "custom-directory", key: "generation.customFolder" }
 ];
 
 function readStored<T extends string>(key: string, fallback: T, allowed: readonly T[]): T {
@@ -84,29 +88,28 @@ function formatBytes(value: number | null | undefined): string {
   return `${size.toFixed(size >= 10 || unitIndex === 0 ? 0 : 1)} ${units[unitIndex]}`;
 }
 
-function languageLabel(language: string): string {
-  return LANGUAGES.find((entry) => entry.value === language)?.label ?? language;
+function languageLabel(language: string, tr: (key: string) => string): string {
+  const entry = LANGUAGES.find((item) => item.value === language);
+  return entry ? tr(entry.key) : language;
 }
 
-function timeAgo(iso: string): string {
+function timeAgo(iso: string, tr: (key: string, values?: Record<string, string | number>) => string): string {
   const time = Date.parse(iso);
-  if (Number.isNaN(time)) {
-    return "";
-  }
+  if (Number.isNaN(time)) return "";
   const seconds = Math.max(0, Math.round((Date.now() - time) / 1000));
-  if (seconds < 60) return `${seconds}s ago`;
-  if (seconds < 3600) return `${Math.round(seconds / 60)}m ago`;
-  if (seconds < 86400) return `${Math.round(seconds / 3600)}h ago`;
-  return `${Math.round(seconds / 86400)}d ago`;
+  if (seconds < 60) return tr("generation.secondsAgo", { count: seconds });
+  if (seconds < 3600) return tr("generation.minutesAgo", { count: Math.round(seconds / 60) });
+  if (seconds < 86400) return tr("generation.hoursAgo", { count: Math.round(seconds / 3600) });
+  return tr("generation.daysAgo", { count: Math.round(seconds / 86400) });
 }
 
-function statusLabel(job: MediaProcessingJob): string {
+function statusLabel(job: MediaProcessingJob, tr: (key: string, values?: Record<string, string | number>) => string): string {
   switch (job.status) {
-    case "queued": return "Queued";
-    case "running": return `Generating · ${Math.round(job.progress)}%`;
-    case "completed": return "Subtitle ready";
-    case "failed": return "Failed";
-    case "cancelled": return "Cancelled";
+    case "queued": return tr("generation.queued");
+    case "running": return tr("generation.generating", { percent: Math.round(job.progress) });
+    case "completed": return tr("generation.subtitleReady");
+    case "failed": return tr("generation.failed");
+    case "cancelled": return tr("generation.cancelledStatus");
     default: return job.status;
   }
 }
@@ -120,6 +123,12 @@ export function GenerationCenter({
   onSubtitleGenerated
 }: GenerationCenterProps) {
   const desktopApi = window.desktopApi;
+  const { uiLanguage, titleLanguage } = useUiPreferences();
+  const tr = (key: string, values?: Record<string, string | number>) => {
+    let value = t(key, uiLanguage);
+    for (const [name, replacement] of Object.entries(values ?? {})) value = value.replaceAll(`{${name}}`, String(replacement));
+    return value;
+  };
 
   // ── Form state (persisted between sessions) ───────────────────────────────
   const [mode, setMode] = useState<"normal" | "gentle">("normal");
@@ -166,7 +175,7 @@ export function GenerationCenter({
       .then((result) => { if (!cancelled) setAvailability(result); })
       .catch(() => {
         if (!cancelled) {
-          setAvailability({ model, available: false, modelPath: null, message: "Unable to check the selected Whisper model." });
+          setAvailability({ model, available: false, modelPath: null, message: tr("generation.couldNotCheckModel") });
         }
       })
       .finally(() => { if (!cancelled) setCheckingModel(false); });
@@ -181,7 +190,7 @@ export function GenerationCenter({
     setDownloadResult(null);
     setDownloadProgress({
       model, stage: "starting", fileName: null, filesCompleted: 0, totalFiles: 0,
-      downloadedBytes: 0, totalBytes: null, percent: 0, message: `Preparing to download ${model}.`
+      downloadedBytes: 0, totalBytes: null, percent: 0, message: tr("generation.preparingDownload", { model })
     });
     try {
       const result = await desktopApi.downloadSubtitleModel(model);
@@ -211,10 +220,10 @@ export function GenerationCenter({
       if (subtitleFilter === "missing" && hasSubtitle) return false;
       if (subtitleFilter === "ready" && !hasSubtitle) return false;
       if (!needle) return true;
-      return [movie.title, movie.videoId ?? "", movie.sourcePath, movie.displayName ?? ""]
+      return [movie.title, movie.titleEn ?? "", movie.titleZh ?? "", movie.videoId ?? "", movie.sourcePath, movie.displayName ?? ""]
         .join(" ").toLowerCase().includes(needle);
     });
-  }, [scopedMovies, query, subtitleFilter]);
+  }, [scopedMovies, query, subtitleFilter, titleLanguage]);
 
   // Selections only survive while they remain visible in the current filter.
   const visibleSelected = useMemo(() => {
@@ -285,12 +294,47 @@ export function GenerationCenter({
     let cancelled = false;
     void desktopApi.previewSubtitleOutput(previewTargetId, settings)
       .then((value) => { if (!cancelled) setPreview(value); })
-      .catch(() => { if (!cancelled) setPreview({ outputPath: null, message: "Unable to preview subtitle output path." }); });
+      .catch(() => { if (!cancelled) setPreview({ outputPath: null, message: tr("generation.previewFailed") }); });
     return () => { cancelled = true; };
   }, [desktopApi, previewTargetId, settings]);
 
   const [submitting, setSubmitting] = useState(false);
+  const [renaming, setRenaming] = useState(false);
   const lastQueuedRef = useRef<string | null>(null);
+
+  // Batch form of the context menu's "Auto-rename from JAVDatabase": the
+  // service looks the title up and applies "CODE - Title.ext" in place, with
+  // no save dialog per file. Acts on the selection, or the whole filter when
+  // nothing is selected — the same rule the queue button uses.
+  async function autoRename(ids: string[]): Promise<void> {
+    if (!desktopApi?.autoRenameFromJavDatabase || ids.length === 0 || renaming) {
+      return;
+    }
+    setRenaming(true);
+    setActionMessage(null);
+    try {
+      const { results } = await desktopApi.autoRenameFromJavDatabase(ids);
+      const renamed = results.filter((result) => result.status === "renamed").length;
+      const failed = results.filter((result) => result.status === "failed" || result.status === "skipped");
+      const unchanged = results.filter((result) => result.status === "unchanged").length;
+      const parts = [tr("generation.renameSuccess", { count: renamed })];
+      if (unchanged) parts.push(tr("generation.alreadyNamed", { count: unchanged }));
+      if (failed.length) parts.push(tr("generation.skipped", { count: failed.length }));
+      const firstProblem = failed.find((result) => result.message)?.message;
+      setActionMessage({
+        tone: failed.length && !renamed ? "warn" : "ok",
+        text: parts.join(" · ") + (firstProblem ? `. ${firstProblem}` : ".")
+      });
+      if (renamed > 0) {
+        setSelectedIds([]);
+        void onSubtitleGenerated();
+      }
+    } catch (error) {
+      setActionMessage({ tone: "error", text: error instanceof Error ? error.message : tr("generation.renamedAction") });
+    } finally {
+      setRenaming(false);
+    }
+  }
 
   async function enqueue(ids: string[]): Promise<void> {
     if (!desktopApi?.processingEnqueueSubtitle || ids.length === 0 || submitting) {
@@ -313,12 +357,12 @@ export function GenerationCenter({
       setActionMessage({
         tone: queued > 0 ? "ok" : "warn",
         text: queued > 0
-          ? `${queued} subtitle job${queued === 1 ? "" : "s"} queued${already ? ` · ${already} already in the queue` : ""}.`
-          : "Those titles already have a subtitle job in the queue."
+          ? `${tr(queued === 1 ? "generation.queueSuccessOne" : "generation.queueSuccessMany", { queued })}${already ? ` · ${tr("generation.alreadyQueued", { count: already })}` : ""}.`
+          : tr("generation.alreadyInQueue")
       });
       setSelectedIds([]);
     } catch (error) {
-      setActionMessage({ tone: "error", text: error instanceof Error ? error.message : "Could not queue the subtitle jobs." });
+      setActionMessage({ tone: "error", text: error instanceof Error ? error.message : tr("generation.queueFailed") });
     } finally {
       setSubmitting(false);
     }
@@ -331,7 +375,7 @@ export function GenerationCenter({
       if (action === "retry") await desktopApi.processingRetryJob(jobId);
       if (action === "remove") await desktopApi.processingRemoveJob(jobId);
     } catch (error) {
-      setActionMessage({ tone: "error", text: error instanceof Error ? error.message : "Queue action failed." });
+      setActionMessage({ tone: "error", text: error instanceof Error ? error.message : tr("generation.queueActionFailed") });
     }
   }
 
@@ -340,7 +384,7 @@ export function GenerationCenter({
     try {
       await desktopApi.processingClearFinished();
     } catch (error) {
-      setActionMessage({ tone: "error", text: error instanceof Error ? error.message : "Could not clear the history." });
+      setActionMessage({ tone: "error", text: error instanceof Error ? error.message : tr("generation.clearHistoryFailed") });
     }
   }
 
@@ -348,13 +392,13 @@ export function GenerationCenter({
   const modelReady = availability?.available === true;
   const needsFolder = outputMode === "custom-directory" && outputDirectory.trim().length === 0;
   const blockReason = needsFolder
-    ? "Choose an output folder below before queuing."
+    ? tr("generation.chooseOutputFolder")
     : checkingModel
-      ? "Checking the selected Whisper model…"
+      ? tr("generation.checkingModel")
       : downloading
-        ? "Wait for the Whisper model download to finish."
+        ? tr("generation.waitDownload")
         : !modelReady
-          ? availability?.message ?? `${model} is not downloaded yet.`
+          ? availability?.message ?? tr("generation.modelUnavailable", { model })
           : null;
   const queueCount = filteredMovies.length;
   const totalMissing = scopedMovies.filter((movie) => movie.subtitles.length === 0).length;
@@ -364,18 +408,15 @@ export function GenerationCenter({
     <section className="page generation-center">
       <header className="gen-hero panel">
         <div>
-          <p className="eyebrow">Generation Center</p>
-          <h3>Queue, monitor and finish subtitles from one place.</h3>
-          <p className="subtle">
-            Pick the titles once, choose how Whisper should run, and the centre keeps working through the queue
-            while you browse. Every job reports its own state — cancel, retry or clear it below.
-          </p>
+          <p className="eyebrow">{tr("generation.subtitle")}</p>
+          <h3>{tr("generation.heroTitle")}</h3>
+          <p className="subtle">{tr("generation.heroCopy")}</p>
         </div>
         <dl className="gen-metrics">
-          <div><dt>In library</dt><dd>{scopedMovies.length}</dd></div>
-          <div><dt>Missing</dt><dd>{totalMissing}</dd></div>
-          <div><dt>Completed</dt><dd>{completedCount}</dd></div>
-          <div><dt>Failed</dt><dd className={failedCount ? "is-bad" : undefined}>{failedCount}</dd></div>
+          <div><dt>{tr("generation.inLibrary")}</dt><dd>{scopedMovies.length}</dd></div>
+          <div><dt>{tr("generation.missing")}</dt><dd>{totalMissing}</dd></div>
+          <div><dt>{tr("generation.completed")}</dt><dd>{completedCount}</dd></div>
+          <div><dt>{tr("generation.failed")}</dt><dd className={failedCount ? "is-bad" : undefined}>{failedCount}</dd></div>
         </dl>
       </header>
 
@@ -384,36 +425,36 @@ export function GenerationCenter({
           {/* 1 — Settings */}
           <section className="panel gen-card">
             <div className="gen-card-head">
-              <div><p className="eyebrow">Step 1</p><h3>Generation settings</h3></div>
-              <span className={`gen-pill ${modelReady ? "ok" : "warn"}`}>{modelReady ? `${model} ready` : `${model} missing`}</span>
+              <div><p className="eyebrow">{tr("generation.step", { number: 1 })}</p><h3>{tr("generation.settings")}</h3></div>
+              <span className={`gen-pill ${modelReady ? "ok" : "warn"}`}>{modelReady ? `${tr("generation.modelReady", { model })}` : tr("generation.modelUnavailableBadge", { model })}</span>
             </div>
             <div className="gen-field-grid">
               <label className="gen-field">
-                <span>Model</span>
+                <span>{tr("generation.model")}</span>
                 <select value={model} disabled={downloading} onChange={(event) => setModel(event.target.value as SubtitleGenerationModel)}>
-                  {MODELS.map((entry) => <option key={entry.value} value={entry.value}>{entry.label} — {entry.note}</option>)}
+                  {MODELS.map((entry) => <option key={entry.value} value={entry.value}>{tr(entry.labelKey)} — {tr(entry.noteKey)}</option>)}
                 </select>
               </label>
               <label className="gen-field">
-                <span>Spoken language</span>
+                <span>{tr("generation.spokenLanguage")}</span>
                 <select value={language} onChange={(event) => setLanguage(event.target.value as SubtitleGenerationLanguage)}>
-                  {LANGUAGES.map((entry) => <option key={entry.value} value={entry.value}>{entry.label}</option>)}
+                  {LANGUAGES.map((entry) => <option key={entry.value} value={entry.value}>{tr(entry.key)}</option>)}
                 </select>
               </label>
               <label className="gen-field">
-                <span>Write the .srt</span>
+                <span>{tr("generation.writeSrt")}</span>
                 <select value={outputMode} onChange={(event) => setOutputMode(event.target.value as SubtitleGenerationOutputMode)}>
-                  {OUTPUT_MODES.map((entry) => <option key={entry.value} value={entry.value}>{entry.label}</option>)}
+                  {OUTPUT_MODES.map((entry) => <option key={entry.value} value={entry.value}>{entry.key === "output.srt" ? tr("output.srt") : tr(entry.key)}</option>)}
                 </select>
               </label>
               {outputMode !== "output-srt" && (
                 <label className="gen-field">
-                  <span>File name override</span>
+                  <span>{tr("generation.filenameOverride")}</span>
                   <input
                     type="text"
                     value={outputFileName}
                     onChange={(event) => setOutputFileName(event.target.value)}
-                    placeholder="Leave blank for library naming"
+                    placeholder={tr("generation.blankLibraryName")}
                   />
                 </label>
               )}
@@ -425,25 +466,25 @@ export function GenerationCenter({
                   const picked = await desktopApi?.pickLibraryFolder();
                   if (picked) setOutputDirectory(picked);
                 }}>
-                  {outputDirectory ? "Change folder" : "Choose folder"}
+                  {outputDirectory ? tr("generation.changeFolder") : tr("generation.chooseFolder")}
                 </button>
                 {outputDirectory && (
-                  <button className="ghost-button" type="button" onClick={() => setOutputDirectory("")}>Clear</button>
+                  <button className="ghost-button" type="button" onClick={() => setOutputDirectory("")}>{tr("generation.clear")}</button>
                 )}
-                <code className="gen-path">{outputDirectory || "No folder selected yet."}</code>
+                <code className="gen-path">{outputDirectory || tr("generation.noFolder")}</code>
               </div>
             )}
 
             <div className="gen-preview">
-              <span className="eyebrow">Output preview</span>
-              <code className="gen-path">{preview.outputPath ?? preview.message ?? "Pick a title to preview the final .srt path."}</code>
+              <span className="eyebrow">{tr("generation.outputPreview")}</span>
+              <code className="gen-path">{preview.outputPath ?? preview.message ?? tr("generation.pickTitlePreview")}</code>
             </div>
 
             {!modelReady && !checkingModel && (
               <div className="gen-callout warn">
                 <div>
-                  <strong>{downloading ? `Downloading ${model}…` : `${model} is not downloaded yet`}</strong>
-                  <p>{downloadResult && !downloadResult.ok ? downloadResult.message : availability?.message ?? "The app downloads each Whisper model only once, on first use."}</p>
+                    <strong>{downloading ? tr("generation.modelDownloading", { model }) : tr("generation.modelNotDownloaded", { model })}</strong>
+                    <p>{downloadResult && !downloadResult.ok ? downloadResult.message : availability?.message ?? tr("generation.downloadFirstUse")}</p>
                   {downloading && downloadProgress && (
                     <>
                       <div className="progress-track" style={{ margin: "0.6rem 0" }}>
@@ -458,7 +499,7 @@ export function GenerationCenter({
                   )}
                 </div>
                 <button className="primary-button" type="button" disabled={downloading || checkingModel} onClick={() => void handleDownloadModel()}>
-                  {downloading ? "Downloading…" : `Download ${model}`}
+                  {downloading ? tr("generation.downloading") : tr("generation.downloadModel", { model })}
                 </button>
               </div>
             )}
@@ -467,25 +508,25 @@ export function GenerationCenter({
           {/* 2 — Titles */}
           <section className="panel gen-card">
             <div className="gen-card-head">
-              <div><p className="eyebrow">Step 2</p><h3>Choose titles</h3></div>
+              <div><p className="eyebrow">{tr("generation.step", { number: 2 })}</p><h3>{tr("generation.chooseTitles")}</h3></div>
               <div className="gen-inline-row">
                 <button className="ghost-button" type="button" onClick={toggleAllVisible} disabled={filteredMovies.length === 0}>
-                  {allVisibleSelected ? "Clear selection" : `Select all ${filteredMovies.length}`}
+                  {allVisibleSelected ? tr("generation.clearSelection") : tr("generation.selectAll", { count: filteredMovies.length })}
                 </button>
               </div>
             </div>
 
             <div className="gen-toolbar">
-              <div className="gen-mode-tabs" role="group" aria-label="Library mode">
-                <button type="button" aria-pressed={mode === "normal"} onClick={() => setMode("normal")}>Normal</button>
+              <div className="gen-mode-tabs" role="group" aria-label={tr("generation.libraryMode")}>
+                <button type="button" aria-pressed={mode === "normal"} onClick={() => setMode("normal")}>{tr("generation.normal")}</button>
                 <button
                   type="button"
                   aria-pressed={mode === "gentle"}
                   disabled={!gentleUnlocked}
-                  title={gentleUnlocked ? undefined : "Unlock Gentle mode first"}
+                  title={gentleUnlocked ? undefined : tr("generation.unlockGentle")}
                   onClick={() => setMode("gentle")}
                 >
-                  {gentleUnlocked ? "Gentle" : "Gentle · Locked"}
+                  {gentleUnlocked ? tr("generation.gentle") : tr("generation.gentleLocked")}
                 </button>
               </div>
               <input
@@ -493,23 +534,36 @@ export function GenerationCenter({
                 type="text"
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
-                placeholder="Filter by title, video ID or path"
+                placeholder={tr("generation.filterPlaceholder")}
               />
               <select value={subtitleFilter} onChange={(event) => setSubtitleFilter(event.target.value as "missing" | "all" | "ready")}>
-                <option value="missing">Missing subtitles</option>
-                <option value="all">All videos</option>
-                <option value="ready">Has subtitles</option>
+                <option value="missing">{tr("generation.missingSubtitles")}</option>
+                <option value="all">{tr("generation.allVideos")}</option>
+                <option value="ready">{tr("generation.hasSubtitles")}</option>
               </select>
             </div>
 
             <div className="gen-selection-line">
-              <span><strong>{visibleSelected.length}</strong> selected</span>
-              <span>{queueCount} in this filter</span>
+              <span>{tr("generation.selected", { count: visibleSelected.length })}</span>
+              <span>{tr("generation.inFilter", { count: queueCount })}</span>
+              <button
+                className="ghost-button"
+                type="button"
+                disabled={renaming || submitting || (visibleSelected.length === 0 && queueCount === 0)}
+                title={tr("generation.autoRenameTitle")}
+                onClick={() => void autoRename(visibleSelected.length > 0 ? visibleSelected : filteredMovies.map((movie) => movie.id))}
+              >
+                {renaming
+                  ? tr("generation.renaming")
+                  : visibleSelected.length > 0
+                    ? tr("generation.autoRenameSelected", { count: visibleSelected.length })
+                    : tr("generation.autoRenameAll", { count: queueCount })}
+              </button>
             </div>
 
             <div className="gen-title-list">
               {filteredMovies.length === 0 && (
-                <p className="gen-empty">No titles match this filter. Try “All videos” or clear the search.</p>
+                <p className="gen-empty">{tr("generation.noTitlesMatch")}</p>
               )}
               {filteredMovies.slice(0, 200).map((movie) => {
                 const checked = visibleSelected.includes(movie.id);
@@ -518,10 +572,10 @@ export function GenerationCenter({
                   <label className={`gen-title-row${checked ? " is-checked" : ""}`} key={movie.id}>
                     <input type="checkbox" checked={checked} onChange={() => toggleSelection(movie.id)} />
                     <span className="gen-title-copy">
-                      <strong title={movie.title}>{movie.title}</strong>
+                      <strong title={movie.title}>{resolveMovieTitle(movie, titleLanguage)}</strong>
                       <small title={movie.sourcePath}>{movie.videoId ? `${movie.videoId} · ` : ""}{movie.sourcePath}</small>
                     </span>
-                    <span className={`gen-pill ${hasSubtitle ? "ok" : "muted"}`}>{hasSubtitle ? `${movie.subtitles.length} sub` : "none"}</span>
+                    <span className={`gen-pill ${hasSubtitle ? "ok" : "muted"}`}>{hasSubtitle ? tr("generation.subtitleCount", { count: movie.subtitles.length }) : tr("generation.noSubtitle")}</span>
                   </label>
                 );
               })}
@@ -531,12 +585,12 @@ export function GenerationCenter({
           {/* 3 — Queue it */}
           <section className="panel gen-card gen-run-card">
             <div className="gen-card-head">
-              <div><p className="eyebrow">Step 3</p><h3>Send to the queue</h3></div>
+              <div><p className="eyebrow">{tr("generation.step", { number: 3 })}</p><h3>{tr("generation.sendQueue")}</h3></div>
             </div>
             <p className="subtle">
               {visibleSelected.length > 0
-                ? `${visibleSelected.length} title${visibleSelected.length === 1 ? "" : "s"} · ${model} · ${languageLabel(language)}`
-                : `Nothing selected — queue every title in this filter (${queueCount}).`}
+                ? `${visibleSelected.length === 1 ? tr("generation.oneTitle", { count: visibleSelected.length }) : tr("generation.manyTitles", { count: visibleSelected.length })} · ${model} · ${languageLabel(language, (key) => tr(key))}`
+                : tr("generation.nothingSelected", { count: queueCount })}
             </p>
             <div className="gen-inline-row">
               <button
@@ -546,14 +600,14 @@ export function GenerationCenter({
                 onClick={() => void enqueue(visibleSelected.length > 0 ? visibleSelected : filteredMovies.map((movie) => movie.id))}
               >
                 {submitting
-                  ? "Queuing…"
+                  ? tr("generation.queuing")
                   : visibleSelected.length > 0
-                    ? `Queue ${visibleSelected.length} selected`
-                    : `Queue all ${queueCount} in this filter`}
+                    ? tr("generation.queueSelected", { count: visibleSelected.length })
+                    : tr("generation.queueAll", { count: queueCount })}
               </button>
               {activeJobs.length > 0 && runningJob && (
                 <button className="ghost-button" type="button" onClick={() => void runJobAction("cancel", runningJob.id)}>
-                  Stop current job
+                  {tr("generation.stopCurrent")}
                 </button>
               )}
             </div>
@@ -566,35 +620,35 @@ export function GenerationCenter({
         <aside className="gen-column gen-queue">
           <section className="panel gen-card">
             <div className="gen-card-head">
-              <div><p className="eyebrow">Live queue</p><h3>{activeJobs.length ? `${activeJobs.length} waiting` : "Idle"}</h3></div>
-              <span className={`gen-pill ${processingQueue.running ? "ok" : "muted"}`}>{processingQueue.running ? "working" : "paused"}</span>
+              <div><p className="eyebrow">{tr("generation.liveQueue")}</p><h3>{activeJobs.length ? tr("generation.waiting", { count: activeJobs.length }) : tr("generation.idle")}</h3></div>
+              <span className={`gen-pill ${processingQueue.running ? "ok" : "muted"}`}>{processingQueue.running ? tr("generation.working") : tr("generation.paused")}</span>
             </div>
 
             {runningJob && (
               <div className="gen-running">
                 <span className={`processing-job-kind ${runningJob.kind}`}>{runningJob.kind === "convert-mp4" ? "MP4" : "SUB"}</span>
                 <strong title={runningJob.movieTitle}>{runningJob.movieTitle}</strong>
-                <small>{runningJob.message}</small>
+                <small>{runningJob.message || tr("generation.generatingFallback")}</small>
                 {runningJob.kind === "generate-subtitle" && (
                   <div className="progress-track"><div className="progress-fill" style={{ width: `${percent}%` }} /></div>
                 )}
-                <button className="ghost-button" type="button" onClick={() => void runJobAction("cancel", runningJob.id)}>Cancel</button>
+                <button className="ghost-button" type="button" onClick={() => void runJobAction("cancel", runningJob.id)}>{tr("generation.cancel")}</button>
               </div>
             )}
 
             <ul className="gen-job-list">
               {activeJobs.length === 0 && !runningJob && (
-                <li className="gen-empty">Nothing queued. Send titles from the form to start.</li>
+                <li className="gen-empty">{tr("generation.nothingQueued")}</li>
               )}
               {activeJobs.map((job) => (
                 <li className="gen-job" key={job.id}>
                   <div>
                     <strong title={job.movieTitle}>{job.movieTitle}</strong>
-                    <small>{job.status === "running" ? job.message : job.message || "Waiting to start"}</small>
+                    <small>{job.status === "running" ? job.message || tr("generation.generatingFallback") : job.message || tr("generation.waitingToStart")}</small>
                   </div>
                   <div className="gen-job-actions">
-                    <span className="gen-pill muted">{statusLabel(job)}</span>
-                    <button className="ghost-button" type="button" onClick={() => void runJobAction("cancel", job.id)}>Cancel</button>
+                    <span className="gen-pill muted">{statusLabel(job, tr)}</span>
+                    <button className="ghost-button" type="button" onClick={() => void runJobAction("cancel", job.id)}>{tr("generation.cancel")}</button>
                   </div>
                 </li>
               ))}
@@ -603,33 +657,33 @@ export function GenerationCenter({
 
           <section className="panel gen-card">
             <div className="gen-card-head">
-              <div><p className="eyebrow">History</p><h3>Finished jobs</h3></div>
+              <div><p className="eyebrow">{tr("generation.history")}</p><h3>{tr("generation.finishedJobs")}</h3></div>
               {historyJobs.length > 0 && (
-                <button className="ghost-button" type="button" onClick={() => void clearFinished()}>Clear</button>
+                <button className="ghost-button" type="button" onClick={() => void clearFinished()}>{tr("generation.clear")}</button>
               )}
             </div>
             <div className="gen-summary-line">
-              <span className="gen-pill ok">{completedCount} ready</span>
-              {failedCount > 0 && <span className="gen-pill error">{failedCount} failed</span>}
-              {cancelledCount > 0 && <span className="gen-pill muted">{cancelledCount} cancelled</span>}
+              <span className="gen-pill ok">{tr("generation.ready", { count: completedCount })}</span>
+              {failedCount > 0 && <span className="gen-pill error">{tr("generation.failedCount", { count: failedCount })}</span>}
+              {cancelledCount > 0 && <span className="gen-pill muted">{tr("generation.cancelled", { count: cancelledCount })}</span>}
             </div>
             <ul className="gen-job-list">
-              {historyJobs.length === 0 && <li className="gen-empty">No finished jobs yet.</li>}
+              {historyJobs.length === 0 && <li className="gen-empty">{tr("generation.noFinishedJobs")}</li>}
               {historyJobs.slice(0, 40).map((job) => (
                 <li className={`gen-job status-${job.status}`} key={job.id}>
                   <div>
                     <strong title={job.movieTitle}>{job.movieTitle}</strong>
                     <small title={job.error ?? job.message}>
-                      {job.status === "failed" ? job.error ?? job.message : job.message}
-                      <em> · {timeAgo(job.updatedAt)}</em>
+                      {job.status === "failed" ? job.error || job.message || tr("generation.jobFailedFallback") : job.message || (job.status === "completed" ? tr("generation.completedFallback") : tr("generation.cancelledFallback"))}
+                      <em> · {timeAgo(job.updatedAt, tr)}</em>
                     </small>
                   </div>
                   <div className="gen-job-actions">
                     <span className={`gen-pill ${job.status === "completed" ? "ok" : job.status === "failed" ? "error" : "muted"}`}>
-                      {statusLabel(job)}
+                      {statusLabel(job, tr)}
                     </span>
                     {(job.status === "failed" || job.status === "cancelled") && (
-                      <button className="ghost-button" type="button" onClick={() => void runJobAction("retry", job.id)}>Retry</button>
+                      <button className="ghost-button" type="button" onClick={() => void runJobAction("retry", job.id)}>{tr("generation.retry")}</button>
                     )}
                     {job.status === "completed" && (
                       <button
@@ -637,10 +691,10 @@ export function GenerationCenter({
                         type="button"
                         onClick={() => { setSelectedMovieId(job.movieId); setActivePage("library"); }}
                       >
-                        Open
+                        {tr("generation.open")}
                       </button>
                     )}
-                    <button className="ghost-button" type="button" title="Remove from history" onClick={() => void runJobAction("remove", job.id)}>✕</button>
+                    <button className="ghost-button" type="button" title={tr("generation.removeHistory")} onClick={() => void runJobAction("remove", job.id)}>✕</button>
                   </div>
                 </li>
               ))}

@@ -217,4 +217,54 @@ describe("duplicate resolution", () => {
     expect(result.failed).toHaveLength(0);
     expect(await exists(copy)).toBe(false);
   });
+
+  it("refuses an uncoded file when the kept copy carries a code", async () => {
+    const keep = await writeVideo(libraryRoot, "ABCD-001.mp4");
+    const unrelated = await writeVideo(libraryRoot, "random clip.mp4");
+    const database = createDatabase([], roots());
+
+    const result = await resolveDuplicateGroup({
+      database,
+      keepPath: keep,
+      deletePaths: [unrelated],
+      isGentleUnlocked: () => false
+    });
+
+    expect(await exists(unrelated)).toBe(true);
+    expect(result.deleted).toBe(0);
+    expect(result.failed[0].error).toMatch(/not a duplicate/i);
+  });
+
+  it("refuses two uncoded files that only share a placeholder name", async () => {
+    const keep = await writeVideo(libraryRoot, "DVD-ID Unknown Actress.mp4");
+    const other = await writeVideo(libraryRoot, "DVD-ID Unknown Actress (2).mp4");
+    const database = createDatabase([], roots());
+
+    const result = await resolveDuplicateGroup({
+      database,
+      keepPath: keep,
+      deletePaths: [other],
+      isGentleUnlocked: () => false
+    });
+
+    expect(await exists(other)).toBe(true);
+    expect(result.deleted).toBe(0);
+    expect(result.failed[0].error).toMatch(/not a duplicate/i);
+  });
+
+  it("still deletes an uncoded copy whose title genuinely matches", async () => {
+    const keep = await writeVideo(libraryRoot, "Holiday Clip.mp4");
+    const copy = await writeVideo(libraryRoot, "Holiday Clip (1).mp4");
+    const database = createDatabase([], roots());
+
+    const result = await resolveDuplicateGroup({
+      database,
+      keepPath: keep,
+      deletePaths: [copy],
+      isGentleUnlocked: () => false
+    });
+
+    expect(result.deleted).toBe(1);
+    expect(await exists(copy)).toBe(false);
+  });
 });

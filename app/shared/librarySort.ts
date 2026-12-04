@@ -34,3 +34,17 @@ export const SORT_LABELS: Record<SortMode, string> = {
   oldest: "Oldest",
   newest: "Newest",
 };
+
+/** Catalogue key per sort order, so the dock label follows the UI language
+ *  while `SORT_LABELS` stays the stable English fallback. */
+export const SORT_LABEL_KEYS: Record<SortMode, string> = {
+  actress: "sort.actress",
+  studio: "sort.studio",
+  tag: "sort.tag",
+  "import-date": "sort.importDate",
+  "dvd-id": "sort.dvdId",
+  "actress-age": "sort.actressAge",
+  "recent-add": "sort.recentAdd",
+  oldest: "sort.oldest",
+  newest: "sort.newest",
+};

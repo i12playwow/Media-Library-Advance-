@@ -225,6 +225,99 @@ export interface RelinkMissingResult {
   error: string | null;
 }
 
+// Streaming progress for "back up all movies" (backup:progress pushes).
+export interface BackupProgress {
+  phase: "copying" | "done";
+  processed: number;
+  total: number;
+  copied: number;
+  skipped: number;
+  missing: number;
+  failed: number;
+  currentTitle: string | null;
+  bytesCopied: number;
+}
+
+// Outcome of one backup run. `ok` is false for a cancelled run, a refused
+// destination, or any per-movie failure — the counts say which.
+export interface BackupResult {
+  ok: boolean;
+  cancelled: boolean;
+  destination: string | null;
+  total: number;
+  copied: number;
+  skipped: number;
+  missing: number;
+  failed: Array<{ id: string; title: string; error: string }>;
+  bytesCopied: number;
+  startedAt: string;
+  finishedAt: string | null;
+  message: string;
+}
+
+export interface BackupSummary {
+  total: number;
+  gentleUnlocked: boolean;
+}
+
+// ── Catalog snapshot (the small backup) ────────────────────────────────────
+//
+// A snapshot is one gzip'd JSON file holding the catalog — movies, subtitles,
+// actress data and settings — with the re-generatable payloads (inline poster
+// images, scan bookkeeping) dropped. It is ~1-3 MB for a 10k-title library
+// instead of the library's own size, and it is what "restore" consumes.
+
+export interface CatalogSnapshotWriteResult {
+  ok: boolean;
+  path: string | null;
+  bytes: number;
+  movies: number;
+  strippedPosters: number;
+  error: string | null;
+}
+
+export interface CatalogSnapshotSummary {
+  createdAt: string | null;
+  movies: number;
+  subtitles: number;
+  strippedPosters: number;
+  gentleIncluded: boolean;
+}
+
+export interface CatalogSnapshotInspectResult {
+  ok: boolean;
+  error: string | null;
+  summary: CatalogSnapshotSummary | null;
+}
+
+export interface CatalogSnapshotRestoreResult {
+  ok: boolean;
+  movies: number;
+  subtitles: number;
+  error: string | null;
+  // Which half of the catalog the restore replaced: "all" when the snapshot
+  // was taken with Gentle unlocked, "normal" when it only held Normal rows
+  // (restoring that must leave the Gentle half untouched).
+  replaceScope?: "all" | "normal";
+}
+
+export interface CatalogSnapshotFile {
+  name: string;
+  path: string;
+  bytes: number;
+  modifiedAt: string;
+}
+
+// Outcome of the catalog-only export (backup:exportManifest) — a single JSON
+// file listing every movie, without copying any media.
+export interface BackupManifestResult {
+  ok: boolean;
+  path: string | null;
+  movies: number;
+  bytes: number;
+  error: string | null;
+}
+
 export type PosterSource = "none" | "local" | "web" | "javdatabase" | "javbus" | "imdb" | "tmdb" | "javdb";
 
 // The specific web sources behind a poster, persisted in poster_source so
@@ -323,7 +416,7 @@ export interface AppShellState {
 export interface ScanRejectedFile {
   path: string;
   reason: string;
-  status: "incomplete" | "corrupt" | "invalid";
+  status: "incomplete" | "corrupt" | "invalid" | "portrait";
 }
 
 export interface DuplicateFile {
@@ -451,6 +544,10 @@ export interface ScanAutomationOptions {
    *  Only effective when moveRename is true. Falls back to the filename-parsed
    *  title when no online metadata is available. */
   autoMetadataRename?: boolean;
+  /** When true (default), videos whose encoded stream is taller than wide are
+   *  rejected during import. Existing portrait entries can be removed from the
+   *  library with the "Remove portrait videos" health action. */
+  skipPortraitVideos?: boolean;
 }
 
 export const VIDEO_EXTENSIONS = [

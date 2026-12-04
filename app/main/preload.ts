@@ -2,6 +2,14 @@ import type { ActressMetadataRescanSummary, LibraryMoveResult, FtsHealth, Relink
 import { contextBridge, ipcRenderer } from "electron";
 import type {
   AppShellState,
+  BackupManifestResult,
+  BackupProgress,
+  BackupResult,
+  BackupSummary,
+  CatalogSnapshotFile,
+  CatalogSnapshotInspectResult,
+  CatalogSnapshotRestoreResult,
+  CatalogSnapshotWriteResult,
   ConvertVideoResult,
   GuardsChainSegmentsResult,
   GuardsChainState,
@@ -158,6 +166,8 @@ openPlayerWindow: (id?: string | null): Promise<{ok:boolean}> => ipcRenderer.inv
   removeMovies: (ids: string[], action: "library" | "trash" | "delete-permanently"): Promise<{ removed: string[]; failed: Array<{ id: string; error: string }>; cancelled: boolean }> => ipcRenderer.invoke("movies:remove", ids, action),
   removeNoPosterNonAvMovies: (): Promise<{ removed: string[]; failed: Array<{ id: string; error: string }>; cancelled: boolean }> =>
     ipcRenderer.invoke("movies:removeNoPosterNonAv"),
+  removePortraitMovies: (): Promise<{ removed: string[]; failed: Array<{ id: string; error: string }>; cancelled: boolean; ids: string[]; total: number; probed: number; missing: number; unreadable: number }> =>
+    ipcRenderer.invoke("movies:removePortrait"),
   sweepMissingMovies: (): Promise<MovieRecord[]> =>
     ipcRenderer.invoke("movies:sweepMissing"),
   forgetMissingMovie: (movieId: string): Promise<{ deleted: boolean }> =>
@@ -225,6 +235,36 @@ openPlayerWindow: (id?: string | null): Promise<{ok:boolean}> => ipcRenderer.inv
     ipcRenderer.invoke("subtitle:scan"),
   addVideoFiles: (): Promise<{ added: number; skipped: number }> =>
     ipcRenderer.invoke("movies:addFiles"),
+  backupSummary: (movieIds?: string[]): Promise<BackupSummary> =>
+    ipcRenderer.invoke("backup:summary", movieIds),
+  backupPickDestination: (): Promise<string | null> =>
+    ipcRenderer.invoke("backup:pickDestination"),
+  backupRun: (request: { destination: string; movieIds?: string[] }): Promise<BackupResult> =>
+    ipcRenderer.invoke("backup:run", request),
+  backupExportManifest: (request: { destination: string; movieIds?: string[] }): Promise<BackupManifestResult> =>
+    ipcRenderer.invoke("backup:exportManifest", request),
+  backupCancel: (): Promise<{ cancelled: boolean }> =>
+    ipcRenderer.invoke("backup:cancel"),
+  // Catalog snapshot: the small backup (a few MB, no media copied).
+  snapshotWrite: (request: { destination?: string; fileName?: string }): Promise<CatalogSnapshotWriteResult> =>
+    ipcRenderer.invoke("backup:snapshotWrite", request),
+  snapshotList: (folder: string): Promise<CatalogSnapshotFile[]> =>
+    ipcRenderer.invoke("backup:snapshotList", folder),
+  snapshotInspect: (file: string): Promise<CatalogSnapshotInspectResult> =>
+    ipcRenderer.invoke("backup:snapshotInspect", file),
+  snapshotRestore: (file: string): Promise<CatalogSnapshotRestoreResult> =>
+    ipcRenderer.invoke("backup:snapshotRestore", { file }),
+  pickSnapshotFile: (): Promise<string | null> =>
+    ipcRenderer.invoke("backup:pickSnapshotFile"),
+  onBackupProgress: (handler: (progress: BackupProgress) => void): (() => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, progress: BackupProgress) => {
+      handler(progress);
+    };
+    ipcRenderer.on("backup:progress", listener);
+    return () => {
+      ipcRenderer.removeListener("backup:progress", listener);
+    };
+  },
   generateSubtitleForMovie: (movieId: string, options: SubtitleGenerationOptions): Promise<SubtitleGenerationResult> =>
     ipcRenderer.invoke("subtitle:generateForMovie", movieId, options),
   getSubgenRuntimeStatus: (): Promise<SubgenRuntimeStatus> =>

@@ -61,8 +61,8 @@ function MovieTileComponent({
 }: MovieTileProps) {
   // Always resolve through the same default list the settings screen starts
   // with, so a missing prop still renders the familiar ID/title/cast block.
-  const { titleLanguage } = useUiPreferences();
-  const { primary, details } = buildMovieLabel(labelFields ?? DEFAULT_MOVIE_LABEL_FIELDS, movie, titleLanguage);
+  const { titleLanguage, uiLanguage } = useUiPreferences();
+  const { primary, details } = buildMovieLabel(labelFields ?? DEFAULT_MOVIE_LABEL_FIELDS, movie, titleLanguage, uiLanguage);
   const headline = primary ?? resolveMovieTitle(movie, titleLanguage);
   return (
     <article
@@ -89,7 +89,7 @@ function MovieTileComponent({
       )}
       {onPlay && (
         <button
-          aria-label={`Play ${movie.title}`}
+          aria-label={`${uiLanguage === "zh" ? "播放" : "Play"} ${resolveMovieTitle(movie, titleLanguage)}`}
           className="tile-play"
           onClick={(event) => {
             event.stopPropagation();
@@ -108,7 +108,7 @@ function MovieTileComponent({
             event.stopPropagation();
           }}
           ref={blockFocusScroll}
-          title="Play"
+          title={uiLanguage === "zh" ? "播放" : "Play"}
           type="button"
         >
           <span aria-hidden="true">▶</span>
@@ -131,12 +131,12 @@ function MovieTileComponent({
       >
         <PosterVisual movie={movie} />
         {movie.subtitles.length > 0 && (
-          <span className="subtitle-watermark" role="img" aria-label="Subtitles available" title={`${movie.subtitles.length} subtitle file${movie.subtitles.length === 1 ? "" : "s"} detected`}>
+          <span className="subtitle-watermark" role="img" aria-label={uiLanguage === "zh" ? "有可用字幕" : "Subtitles available"} title={uiLanguage === "zh" ? `检测到 ${movie.subtitles.length} 个字幕文件` : `${movie.subtitles.length} subtitle file${movie.subtitles.length === 1 ? "" : "s"} detected`}>
             CC
           </span>
         )}
         <div className="poster-content">
-          <span className="mode-pill" data-library-mode={movie.libraryMode}><span className={`mode-icon mode-icon-${movie.libraryMode}`} aria-hidden="true" />{movie.libraryMode === "gentle" ? "Gentle" : "Normal"}</span>
+          <span className="mode-pill" data-library-mode={movie.libraryMode}><span className={`mode-icon mode-icon-${movie.libraryMode}`} aria-hidden="true" />{movie.libraryMode === "gentle" ? (uiLanguage === "zh" ? "Gentle 模式" : "Gentle") : (uiLanguage === "zh" ? "普通模式" : "Normal")}</span>
           <strong>{headline}</strong>
           {details.map((row) => (
             <small className="tile-detail" key={row.field} title={row.value}>

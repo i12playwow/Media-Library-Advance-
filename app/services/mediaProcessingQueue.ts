@@ -63,6 +63,14 @@ export function createMediaProcessingQueue(database: DatabaseClient, options: Qu
     }, PUBLISH_COALESCE_MS);
   }
 
+  function publishImmediately(): void {
+    if (publishTimer) {
+      clearTimeout(publishTimer);
+      publishTimer = null;
+    }
+    publish();
+  }
+
   function mapJob(row: ReturnType<DatabaseClient["listMediaProcessingJobs"]>[number]): MediaProcessingJob {
     const movie = database.getMovie(row.movie_id);
     return {
@@ -87,14 +95,15 @@ export function createMediaProcessingQueue(database: DatabaseClient, options: Qu
     options.onChanged(state());
   }
 
-  function enqueue(movieId: string, kind: MediaProcessingJobKind, settings?: SubtitleQueueOptions): string | null {
+  function enqueue(movieId: string, kind: MediaProcessingJobKind, settings?: SubtitleQueueOptions, immediate = false): string | null {
     const subtitle: SubtitleQueueOptions = kind === "generate-subtitle"
       ? { ...SUBTITLE_DEFAULTS, ...(settings ?? {}) }
       : SUBTITLE_DEFAULTS;
     const queuedMessage = kind === "generate-subtitle" ? `Queued · ${describeSubtitleJob(subtitle)}` : "Waiting to start";
     const id = database.enqueueMediaProcessingJob(movieId, kind, queuedMessage);
     if (id) subtitleSettings.set(id, subtitle);
-    schedulePublish();
+    if (id && immediate) publishImmediately();
+    else schedulePublish();
     void pump();
     return id;
   }
@@ -114,7 +123,7 @@ export function createMediaProcessingQueue(database: DatabaseClient, options: Qu
     } else {
       return;
     }
-    publish();
+    publishImmediately();
   }
 
   /** Re-run a failed or cancelled job with the settings it was queued with. */
@@ -123,7 +132,7 @@ export function createMediaProcessingQueue(database: DatabaseClient, options: Qu
     if (!job || (job.status !== "failed" && job.status !== "cancelled")) return null;
     cancelledJobs.delete(jobId);
     database.updateMediaProcessingJob(jobId, { status: "queued", progress: 0, message: job.message, error: null });
-    schedulePublish();
+    publishImmediately();
     void pump();
     return jobId;
   }
@@ -192,22 +201,22 @@ export function createMediaProcessingQueue(database: DatabaseClient, options: Qu
     }
   }
 
-  function enqueueSubtitleIfMissing(movieId: string): void {
+  function enqueueSubtitleIfMissing(movieId: string, immediate = false): void {
     const movie = database.getMovie(movieId);
     if (!movie || movie.subtitles.length > 0) return;
     void probeVideoFile(movie.sourcePath).then((probe) => {
-      if (probe.valid && (probe.subtitleStreamCount ?? 0) === 0) enqueue(movieId, "generate-subtitle");
+      if (probe.valid && (probe.subtitleStreamCount ?? 0) === 0) enqueue(movieId, "generate-subtitle", undefined, immediate);
     }).catch(() => undefined);
   }
 
-  function enqueueAutomatic(movieId: string): void {
+  function enqueueAutomatic(movieId: string, immediate = false): void {
     const movie = database.getMovie(movieId);
     if (!movie) return;
     if (path.extname(movie.sourcePath).toLowerCase() !== ".mp4") {
-      enqueue(movie.id, "convert-mp4");
+      enqueue(movie.id, "convert-mp4", undefined, immediate);
       return;
     }
-    enqueueSubtitleIfMissing(movie.id);
+    enqueueSubtitleIfMissing(movie.id, immediate);
   }
 
   return { enqueue, enqueueAutomatic, cancel, retry, remove, clearFinished, state };

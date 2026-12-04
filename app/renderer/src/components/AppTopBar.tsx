@@ -47,7 +47,11 @@ export function AppTopBar({
   const [searchOpen, setSearchOpen] = useState(false);
   const searchRef = useRef<HTMLInputElement | null>(null);
   const { uiLanguage } = useUiPreferences();
-  const tr = (key: string) => t(key, uiLanguage);
+  const tr = (key: string, values?: Record<string, string | number>) => {
+    let value = t(key, uiLanguage);
+    for (const [name, replacement] of Object.entries(values ?? {})) value = value.replaceAll(`{${name}}`, String(replacement));
+    return value;
+  };
   useEffect(() => {
     if (searchOpen) searchRef.current?.focus();
   }, [searchOpen]);
@@ -81,7 +85,7 @@ export function AppTopBar({
           <span
             aria-label={gentleUnlocked ? tr("topbar.gentleOn") : tr("topbar.gentleOff")}
             className={gentleUnlocked ? "monitor-status active topbar-status" : "monitor-status topbar-status"}
-            title="Toggle Gentle mode with Ctrl+Alt+D"
+            title={tr("topbar.gentleToggle")}
           >
             <span aria-hidden="true">◐</span>
             {gentleUnlocked ? "on" : "off"}
@@ -92,7 +96,7 @@ export function AppTopBar({
       {(showScanPanel || showConversionPanel || showSubtitlePanel) && (
         <div className="realtime-monitor-panels">
           {showScanPanel && (
-            <section className="panel realtime-monitor" aria-label="Realtime scan monitor">
+            <section className="panel realtime-monitor" aria-label={t("topbar.scanMonitor", uiLanguage)}>
               <div className="realtime-monitor-row">
                 <span className="monitor-status active">{tr("topbar.monitorScan")}</span>
                 <span className="realtime-monitor-stat">
@@ -106,10 +110,10 @@ export function AppTopBar({
           )}
 
           {showConversionPanel && (
-            <section className="panel realtime-monitor" aria-label="Realtime video conversion monitor">
+            <section className="panel realtime-monitor" aria-label={tr("topbar.conversionMonitor")}>
               <div className="realtime-monitor-row">
                 <span className={runningConversion ? "monitor-status active" : "monitor-status"}>{tr("topbar.monitorConvert")}</span>
-                <span className="realtime-monitor-stat">{conversionJobs.length} active</span>
+                <span className="realtime-monitor-stat">{tr("topbar.activeJobs", { count: conversionJobs.length })}</span>
                 {runningConversion && (
                   <span className="realtime-monitor-current" title={`${runningConversion.movieTitle} — ${runningConversion.message}`}>
                     {runningConversion.movieTitle} · {Math.round(runningConversion.progress)}%
@@ -120,10 +124,10 @@ export function AppTopBar({
           )}
 
           {showSubtitlePanel && (
-            <section className="panel realtime-monitor" aria-label="Realtime subtitle generation monitor">
+            <section className="panel realtime-monitor" aria-label={tr("topbar.subtitleMonitor")}>
               <div className="realtime-monitor-row">
                 <span className={runningSubtitle ? "monitor-status active" : "monitor-status"}>{tr("topbar.monitorSubtitles")}</span>
-                <span className="realtime-monitor-stat">{subtitleJobs.length} active</span>
+                <span className="realtime-monitor-stat">{tr("topbar.activeJobs", { count: subtitleJobs.length })}</span>
                 {runningSubtitle && (
                   <span className="realtime-monitor-current" title={`${runningSubtitle.movieTitle} — ${runningSubtitle.message}`}>
                     {runningSubtitle.movieTitle} · {Math.round(runningSubtitle.progress)}%
@@ -139,11 +143,11 @@ export function AppTopBar({
         <section className="panel scan-report-panel">
           <div className="scan-monitor-header">
             <div>
-              <p className="eyebrow">Skipped file report</p>
-              <h3>Incomplete or corrupt videos were held back from the library.</h3>
+              <p className="eyebrow">{tr("topbar.skippedReport")}</p>
+              <h3>{tr("topbar.skippedHeading")}</h3>
             </div>
             <span className="monitor-status">
-              {lastScanSummaryInvalidFiles.length} blocked
+              {tr("topbar.blockedCount", { count: lastScanSummaryInvalidFiles.length })}
             </span>
           </div>
           <div className="scan-report-grid">

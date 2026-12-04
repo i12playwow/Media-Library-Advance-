@@ -1078,6 +1078,36 @@ export class DatabaseClient {
     return row ?? null;
   }
 
+  /**
+   * Rows whose stored code is missing or is a placeholder left by an earlier
+   * release (a literal `DVD-ID` was written into the column and into filenames).
+   * Used by the startup repair pass; read-only.
+   */
+  listMoviesNeedingVideoIdRepair(limit = 20000): Array<{
+    id: string;
+    sourcePath: string;
+    title: string;
+    videoId: string | null;
+  }> {
+    const rows = this.db
+      .prepare(
+        `SELECT id, source_path AS sourcePath, title, video_id AS videoId
+         FROM movies
+         WHERE video_id IS NULL
+            OR TRIM(video_id) = ''
+            OR UPPER(TRIM(video_id)) = 'DVD-ID'
+         LIMIT ?`
+      )
+      .all(limit) as Array<{
+      id: string;
+      sourcePath: string;
+      title: string;
+      videoId: string | null;
+    }>;
+
+    return rows;
+  }
+
   upsertSubtitle(movieId: string, subtitlePath: string, language: string): void {
     const id = this.createSubtitleId(movieId, subtitlePath);
     this.db
@@ -1309,6 +1339,151 @@ export class DatabaseClient {
 
   close(): void {
     this.db.close();
+  }
+
+  // ── Catalog snapshot (small backup) ──────────────────────────────────────
+  //
+  // The database is dominated by two things that do not need backing up:
+  // inline `data:` poster payloads (~45 MB on a 10k library) and the
+  // rebuildable scan/import bookkeeping in settings (~11 MB). Everything
+  // else — titles, paths, actresses, keywords, subtitles, roots — is a few
+  // MB of text, and that is what a restore actually needs.
+  //
+  // `exportSnapshot` therefore returns plain JSON-able rows with the poster
+  // payloads dropped (the URL is kept when it is a real URL, so a re-fetch
+  // still knows its source). `importSnapshot` writes them back in one
+  // transaction and re-indexes search, so a restore lands in a searchable,
+  // browseable library.
+
+  /** Rows needed to rebuild the catalog, with re-generatable payloads removed. */
+  exportSnapshot(): {
+    movies: Array<Record<string, unknown>>;
+    subtitles: Array<Record<string, unknown>>;
+    actressPhotos: Array<Record<string, unknown>>;
+    actressGallery: Array<Record<string, unknown>>;
+    actressProfiles: Array<Record<string, unknown>>;
+    settings: Record<string, string>;
+    strippedPosters: number;
+  } {
+    const rows = this.db.prepare("SELECT * FROM movies").all() as Array<Record<string, unknown>>;
+    let strippedPosters = 0;
+    const movies = rows.map((row) => {
+      const posterUrl = typeof row.poster_url === "string" ? row.poster_url : null;
+      if (posterUrl && posterUrl.startsWith("data:")) {
+        strippedPosters += 1;
+        // Keep the row shape stable across versions: null the payload, and
+        // reset the source so a later refresh treats the poster as missing.
+        return { ...row, poster_url: null, poster_source: "none" };
+      }
+      return row;
+    });
+
+    // Settings that are pure scan bookkeeping: they are rebuilt by the next
+    // scan and account for most of the settings bloat.
+    const SKIPPED_SETTINGS = new Set(["scan_history", "scan_import_fingerprints_v1", "missing_sweep_history"]);
+    const settings: Record<string, string> = {};
+    for (const row of this.db.prepare("SELECT key, value FROM settings").all() as Array<{ key: string; value: string }>) {
+      if (!SKIPPED_SETTINGS.has(row.key)) settings[row.key] = row.value;
+    }
+
+    return {
+      movies,
+      subtitles: this.db.prepare("SELECT * FROM subtitles").all() as Array<Record<string, unknown>>,
+      actressPhotos: this.db.prepare("SELECT * FROM actress_photos").all() as Array<Record<string, unknown>>,
+      actressGallery: this.db.prepare("SELECT * FROM actress_photo_gallery").all() as Array<Record<string, unknown>>,
+      actressProfiles: this.db.prepare("SELECT * FROM actress_profiles").all() as Array<Record<string, unknown>>,
+      settings,
+      strippedPosters
+    };
+  }
+
+  /** Restore a snapshot produced by exportSnapshot.
+   *
+   *  `replaceScope` guards against wiping rows the snapshot never contained:
+   *  a snapshot written during a locked session holds Normal rows only, so
+   *  restoring it must not delete the Gentle half of the library. The `all`
+   *  scope replaces the whole catalog (the snapshot was taken unlocked); the
+   *  `normal` scope replaces only Normal rows and leaves Gentle untouched. */
+  importSnapshot(
+    snapshot: {
+      movies?: Array<Record<string, unknown>>;
+      subtitles?: Array<Record<string, unknown>>;
+      actressPhotos?: Array<Record<string, unknown>>;
+      actressGallery?: Array<Record<string, unknown>>;
+      actressProfiles?: Array<Record<string, unknown>>;
+      settings?: Record<string, string>;
+    },
+    options?: { replaceScope?: "all" | "normal" }
+  ): { movies: number; subtitles: number } {
+    const movieColumns = new Set(
+      (this.db.prepare("SELECT name FROM pragma_table_info('movies')").all() as Array<{ name: string }>).map(
+        (column) => column.name
+      )
+    );
+    const subtitleColumns = new Set(
+      (this.db.prepare("SELECT name FROM pragma_table_info('subtitles')").all() as Array<{ name: string }>).map(
+        (column) => column.name
+      )
+    );
+
+    const insertRows = (table: string, rows: Array<Record<string, unknown>>, allowed: Set<string>): void => {
+      for (const row of rows) {
+        // Only columns that still exist in this schema: a snapshot from an
+        // older/newer build must not fail the whole restore.
+        const columns = Object.keys(row).filter((column) => allowed.has(column));
+        if (columns.length === 0) continue;
+        this.db
+          .prepare(
+            `INSERT OR REPLACE INTO ${table} (${columns.join(", ")}) VALUES (${columns.map(() => "?").join(", ")})`
+          )
+          .run(...columns.map((column) => row[column] as never));
+      }
+    };
+
+    const replaceScope = options?.replaceScope === "normal" ? "normal" : "all";
+    const transaction = this.db.transaction(() => {
+      // Catalog tables are replaced so a restore is exact rather than
+      // additive (an additive restore would leave stale titles behind), but
+      // the delete is narrowed to the rows the snapshot actually represents.
+      if (replaceScope === "all") {
+        this.db.prepare("DELETE FROM subtitles").run();
+        this.db.prepare("DELETE FROM movies").run();
+        this.db.prepare("DELETE FROM actress_photo_gallery").run();
+        this.db.prepare("DELETE FROM actress_photos").run();
+        this.db.prepare("DELETE FROM actress_profiles").run();
+      } else {
+        // Normal-only snapshot: drop Normal rows and their subtitles, keep
+        // every Gentle row (and its subtitles) exactly as it is now.
+        this.db
+          .prepare("DELETE FROM subtitles WHERE movie_id IN (SELECT id FROM movies WHERE library_mode = 'normal')")
+          .run();
+        this.db.prepare("DELETE FROM movies WHERE library_mode = 'normal'").run();
+      }
+
+      insertRows("movies", snapshot.movies ?? [], movieColumns);
+      insertRows("subtitles", snapshot.subtitles ?? [], subtitleColumns);
+      insertRows("actress_photos", snapshot.actressPhotos ?? [], new Set(["name", "photo_url", "updated_at"]));
+      insertRows(
+        "actress_photo_gallery",
+        snapshot.actressGallery ?? [],
+        new Set(["id", "name", "photo_url", "sort_order", "created_at"])
+      );
+      insertRows("actress_profiles", snapshot.actressProfiles ?? [], new Set(["name", "region", "updated_at"]));
+
+      for (const [key, value] of Object.entries(snapshot.settings ?? {})) {
+        if (typeof value !== "string") continue;
+        this.db
+          .prepare("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)")
+          .run(key, value);
+      }
+    });
+
+    transaction();
+    this.rebuildFtsIndexNow();
+    return {
+      movies: (this.db.prepare("SELECT COUNT(*) AS c FROM movies").get() as { c: number }).c,
+      subtitles: (this.db.prepare("SELECT COUNT(*) AS c FROM subtitles").get() as { c: number }).c
+    };
   }
 
   getSubtitles(movieId: string): SubtitleRecord[] {

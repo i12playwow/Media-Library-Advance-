@@ -1,5 +1,7 @@
 import type React from "react";
 import { useRef, useState } from "react";
+import { t } from "../../../shared/uiStrings";
+import { useUiPreferences } from "../hooks/useUiPreferences";
 
 interface PlayerPopupProps {
   title: string;
@@ -19,6 +21,8 @@ interface PlayerPopupProps {
  * closing pauses playback and unmounts the popup.
  */
 export function PlayerPopup({ title, onClose, onSeek, children }: PlayerPopupProps) {
+  const { uiLanguage } = useUiPreferences();
+  const tr = (key: string) => t(key, uiLanguage);
   const [position, setPosition] = useState<{ x: number; y: number } | null>(null);
   const [size, setSize] = useState<{ width: number; height: number } | null>(null);
   const dragStateRef = useRef<{ offsetX: number; offsetY: number } | null>(null);
@@ -148,32 +152,32 @@ export function PlayerPopup({ title, onClose, onSeek, children }: PlayerPopupPro
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
-        title="Drag to move"
+        title={tr("popup.drag")}
       >
-        <span className="player-popup-title">{title || "Built-in player"}</span>
+        <span className="player-popup-title">{title || tr("popup.defaultTitle")}</span>
         <div className="player-popup-actions">
           <button
-            aria-label="Seek backward 10 seconds"
+            aria-label={tr("popup.seekBack")}
             className="player-popup-seek"
             onPointerDown={(event) => event.stopPropagation()}
             onClick={() => onSeek(-10)}
-            title="Seek −10s"
+            title={tr("popup.seekBackHint")}
             type="button"
           >
             ⏪
           </button>
           <button
-            aria-label="Seek forward 10 seconds"
+            aria-label={tr("popup.seekForward")}
             className="player-popup-seek"
             onPointerDown={(event) => event.stopPropagation()}
             onClick={() => onSeek(10)}
-            title="Seek +10s"
+            title={tr("popup.seekForwardHint")}
             type="button"
           >
             ⏩
           </button>
           <button
-            aria-label="Close player"
+            aria-label={tr("popup.close")}
             className="player-popup-close"
             onClick={onClose}
             type="button"

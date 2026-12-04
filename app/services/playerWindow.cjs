@@ -1,11 +1,13 @@
 'use strict';
 function createPlayerWindow({app,BrowserWindow,ipcMain,path,database,getMainWindow,isGentleUnlocked,sendMovie}) {
-  let player=null,currentId=null,frameless=false,createEpoch=0;
+  // The detached player opens borderless: the picture fills the window and the
+  // renderer floats its controls over it. `frameless` stays toggleable.
+  let player=null,currentId=null,frameless=true,createEpoch=0;
   const resolveMovie=()=>{if(!currentId)return null;const movie=database.getMovie(currentId);if(!movie || (movie.libraryMode==='gentle'&&!isGentleUnlocked()))return null;return movie;};
   const allowed=event=>event.sender===getMainWindow()?.webContents||event.sender===player?.webContents;
   async function createWindow(){
     const epoch=++createEpoch;
-    const nextPlayer=new BrowserWindow({width:1180,height:780,minWidth:700,minHeight:460,title:'MLA+ Player',backgroundColor:'#0f1217',autoHideMenuBar:true,frame:!frameless,webPreferences:{preload:path.join(app.getAppPath(),'dist/main/preload.js'),contextIsolation:true,nodeIntegration:false,sandbox:true}});
+    const nextPlayer=new BrowserWindow({width:1180,height:780,minWidth:700,minHeight:460,title:'MLA+ Player',backgroundColor:'#000000',autoHideMenuBar:true,frame:!frameless,thickFrame:false,webPreferences:{preload:path.join(app.getAppPath(),'dist/main/preload.js'),contextIsolation:true,nodeIntegration:false,sandbox:true}});
     player=nextPlayer;
     nextPlayer.webContents.setWindowOpenHandler(()=>({action:'deny'}));
     nextPlayer.webContents.on('will-navigate',event=>event.preventDefault());

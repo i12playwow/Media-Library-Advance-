@@ -1,19 +1,69 @@
 'use strict';
 // Filename-based identification only; never opens, renames or deletes a video.
-const EXCLUDED = new Set(['VIDEO','MOVIE','SAMPLE','TRAILER','PREVIEW','CLIP','FULL','HD','HEVC','H264','H265','X264','X265','AVC','AAC','DTS','DDP','HDR','WEB','BLURAY','REMUX','AMZN','DISC','PART']);
+const EXCLUDED = new Set([
+  'VIDEO','MOVIE','SAMPLE','TRAILER','PREVIEW','CLIP','FULL','HD','HEVC','H264','H265',
+  'X264','X265','AVC','AAC','DTS','DDP','HDR','WEB','BLURAY','REMUX','AMZN','DISC','PART',
+  'MP4','MKV','AV1','UHD','WEBRIP','DVDRIP','ATMOS','AC3'
+]);
+
+// Release-site watermarks, e.g. `hhd800.com@SNIS-123` / `supjav.com@586HNHU-0217-UB`.
+const SITE_PREFIX = /^[A-Z0-9][A-Z0-9-]*\.(?:COM|NET|ORG|CC|TV|XYZ|ME|INFO|CO|IO|LA|VIP|CN|TO|IN|WS|SU|SITE|LINK|ONLINE|BIZ|APP)(?:\.[A-Z]{2,3})?@/;
+
+function clean(value) {
+  return String(value)
+    .toUpperCase()
+    .replace(SITE_PREFIX, ' ')
+    .replace(/[._]+/g, ' ')
+    .replace(/[()[\]{}]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * True when the text carries something that looks like a real release code.
+ * Mirrors the shapes accepted by shared/videoId.ts so the import gate and the
+ * identifier never disagree: a file must not be imported and then be
+ * unidentifiable, nor be skipped while a valid code sits in its name.
+ */
 function hasJavCode(value) {
-  const text = value.toUpperCase().replace(/[._]+/g, ' ');
+  const text = clean(value);
+
+  // FC2
   if (/\bFC2[ -]*(?:PPV[ -]*)?\d{5,8}\b/.test(text)) return true;
-  if (/(?:^|[^A-Z0-9])\d{6}[- ]\d{2,4}(?:$|[^A-Z0-9])/.test(text)) return true;
-  for (const match of text.matchAll(/(?:^|[^A-Z0-9])([A-Z]{2,6})[- ]?(\d{3,7})(?=$|[^A-Z0-9])/g)) {
+
+  // Chinese / Taiwanese episodic codes: MTVQ7-EP1-1, MTVQ7-EP1
+  if (/\b[A-Z]{2,6}\d{1,3}-EP\d{1,3}(?:-\d{1,3})?\b/.test(text)) return true;
+
+  // Numeric-first studio prefixes: 300MIUM-1483, 390JAC-178-UBW
+  for (const match of text.matchAll(/(?:^|[^A-Z0-9])(\d{2,4}[A-Z]{2,6})[- ](\d{3,5})(?=$|[^A-Z0-9])/g)) {
     if (!EXCLUDED.has(match[1])) return true;
   }
+
+  // Single-letter prefix: T-38004
+  if (/(?:^|[^A-Z0-9])[A-Z][- ]\d{4,6}(?:$|[^A-Z0-9])/.test(text)) return true;
+
+  // Digit-bearing prefixes: T28-596, 702NSBB-001
+  for (const match of text.matchAll(/(?:^|[^A-Z0-9])([A-Z]{1,6}\d{1,4}[A-Z]{0,4})[- ](\d{2,7})(?=$|[^A-Z0-9])/g)) {
+    if (!EXCLUDED.has(match[1])) return true;
+  }
+
+  // Caribbeancom long form: CARIB-123456-001
+  if (/(?:^|[^A-Z0-9])[A-Z]{2,10}[- ]\d{6}[- ]\d{3}(?:$|[^A-Z0-9])/.test(text)) return true;
+
+  // Classic studio codes: ABP-123, WAAA-1403, MD-0123, SWAG-1234
+  for (const match of text.matchAll(/(?:^|[^A-Z0-9])([A-Z]{2,10})[- ]?(\d{3,7})(?=$|[^A-Z0-9])/g)) {
+    if (!EXCLUDED.has(match[1])) return true;
+  }
+
   return false;
 }
+
 function isJavMoviePath(file) {
   const segments = String(file).split(/[\\/]/);
   const filename = (segments.pop() || '').replace(/\.[^.]+$/, '');
-  // A code on the immediate movie folder can identify an otherwise opaque filename.
+  // A code on the immediate movie folder can identify an otherwise opaque
+  // filename (`snos-382-uncensored-leak/001011.mp4`), so check one level up.
   return hasJavCode(filename) || hasJavCode(segments.pop() || '');
 }
+
 module.exports = { isJavMoviePath, hasJavCode };

@@ -18,6 +18,9 @@ import {
   writeMovieNfo
 } from "./libraryLayout";
 import { moveFile } from "./fileService";
+const { fitPath } = require("./longPath.cjs") as {
+  fitPath: (input: string) => { path: string; shortened: boolean };
+};
 import { fetchSubtitleCatResults } from "./subtitleCat";
 import type {
   DuplicateFile,
@@ -39,7 +42,7 @@ import {
   SUBTITLE_EXTENSIONS,
   VIDEO_EXTENSIONS
 } from "../shared/contracts";
-import { extractVideoId } from "../shared/videoId";
+import { extractVideoId, extractVideoIdFromPath } from "../shared/videoId";
 
 interface ParsedMetadata {
   title: string;
@@ -100,7 +103,8 @@ export const DEFAULT_SCAN_OPTIONS: ScanAutomationOptions = {
   addToNormalModeLibrary: true,
   addToGentleModeLibrary: false,
   javOnly: true,
-  autoMetadataRename: true
+  autoMetadataRename: true,
+  skipPortraitVideos: true
 };
 
 export interface CancelToken {
@@ -193,7 +197,7 @@ export async function scanLibraries(
             mode: libraryMode,
             root,
             videoFile,
-            parsed: parseMetadata(path.basename(videoFile, path.extname(videoFile))),
+            parsed: parseMetadata(path.basename(videoFile, path.extname(videoFile)), videoFile),
             fileSize: await getFileSize(videoFile)
           }))));
         }
@@ -283,8 +287,24 @@ export async function scanLibraries(
   // Processes one candidate end-to-end. Returns true when the candidate was
   // imported, so the caller can skip the group's lower-quality duplicates.
   async function processCandidate(candidate: ScanCandidate): Promise<boolean> {
+    // The complete-video check already probes dimensions. When that check is
+    // turned off, still probe for orientation so the portrait filter works
+    // independently of it.
+    if (!scanOptions.importOnlyCompleteVideos && scanOptions.skipPortraitVideos !== false) {
+      try {
+        const probe = await probeVideoFile(candidate.videoFile);
+        if (probe.valid && require("./portraitVideo.cjs").isPortrait(probe.width, probe.height)) {
+          const reason = `Portrait video (${probe.width}x${probe.height}) — skipped`;
+          skipped += 1;
+          invalidFiles.push({ path: candidate.videoFile, reason, status: "portrait" });
+          errors.push(`${candidate.mode}:${candidate.videoFile} - ${reason}`);
+          processedFiles += 1;
+          return false;
+        }
+      } catch { /* an unreadable probe must never reject a video */ }
+    }
     if (scanOptions.importOnlyCompleteVideos) {
-      const validation = await validateCandidateBeforeImport(candidate.videoFile);
+      const validation = await validateCandidateBeforeImport(candidate.videoFile, scanOptions.skipPortraitVideos !== false);
       if (!validation.ok) {
         skipped += 1;
         invalidFiles.push({
@@ -542,19 +562,28 @@ async function walkForVideos(
     return [];
   }
   const videoFiles: string[] = [];
+  const childDirectories: string[] = [];
 
   for (const entry of entries) {
     const resolved = path.join(root, entry.name);
     if (entry.isDirectory()) {
-      if (recursive) {
-        videoFiles.push(...(await walkForVideos(resolved, true, onWarning)));
-      }
+      if (recursive) childDirectories.push(resolved);
       continue;
     }
 
     if (VIDEO_EXTENSIONS.includes(path.extname(entry.name).toLowerCase())) {
       videoFiles.push(resolved);
     }
+  }
+
+  // Sibling folders are independent reads. Keep the fan-out small so a large
+  // library does not open hundreds of directory handles at once.
+  const WALK_CONCURRENCY = 8;
+  for (let offset = 0; offset < childDirectories.length; offset += WALK_CONCURRENCY) {
+    const nested = await Promise.all(
+      childDirectories.slice(offset, offset + WALK_CONCURRENCY).map((directory) => walkForVideos(directory, true, onWarning))
+    );
+    for (const files of nested) videoFiles.push(...files);
   }
 
   return videoFiles;
@@ -669,7 +698,7 @@ async function applyProcessingOptions(params: {
         resolveLongPath: params.scanOptions.resolveLongPath,
         organizationSettings: params.organizationSettings
       });
-      const targetVideoPath = await ensureUniquePath(
+      const targetVideoPath = fitPath(await ensureUniquePath(
         buildTargetVideoPath(targetDirectory, {
           libraryMode: params.libraryMode,
           title: params.title,
@@ -680,7 +709,7 @@ async function applyProcessingOptions(params: {
           resolveLongPath: params.scanOptions.resolveLongPath,
           organizationSettings: params.organizationSettings
         }, path.extname(currentVideoPath))
-      );
+      )).path;
 
       if (path.resolve(targetVideoPath) !== path.resolve(currentVideoPath)) {
         await moveFile(currentVideoPath, targetVideoPath);
@@ -698,7 +727,7 @@ async function applyProcessingOptions(params: {
     for (const subtitle of currentSubtitles) {
       try {
         const extension = path.extname(subtitle.path);
-        const targetSubtitlePath = await ensureUniquePath(
+        const targetSubtitlePath = fitPath(await ensureUniquePath(
           buildTargetSubtitlePath({
             directory: currentFolderPath,
             title: params.title,
@@ -712,7 +741,7 @@ async function applyProcessingOptions(params: {
             resolveLongPath: params.scanOptions.resolveLongPath,
             organizationSettings: params.organizationSettings
           })
-        );
+        )).path;
 
         if (path.resolve(targetSubtitlePath) !== path.resolve(subtitle.path)) {
           await moveFile(subtitle.path, targetSubtitlePath);
@@ -1059,8 +1088,8 @@ function normalizeForKey(value: string): string {
   return value.toLowerCase().replace(/[^a-z0-9]+/g, "");
 }
 
-async function validateCandidateBeforeImport(filePath: string): Promise<{ ok: true } | { ok: false; reason: string; status: "incomplete" | "invalid" | "corrupt" }> {
- return require("./videoImport.cjs").validateCompleteVideo(filePath);
+async function validateCandidateBeforeImport(filePath: string, skipPortrait = false): Promise<ValidationResult> {
+ return require("./videoImport.cjs").validateCompleteVideo(filePath, { skipPortrait });
 }
 
 async function ensureFileIsStable(filePath: string): Promise<ValidationResult> {
@@ -1135,13 +1164,19 @@ export function extractSubtitleLanguage(filename: string): string {
   return "UND";
 }
 
-function parseMetadata(stem: string): ParsedMetadata {
+function parseMetadata(stem: string, filePath?: string): ParsedMetadata {
   const normalized = stem.replace(/[._]+/g, " ").replace(/\s+/g, " ").trim();
   const withoutDuplicateMarkers = normalized
     .replace(/\((?:\d+)\)/g, " ")
     .replace(/\s+/g, " ")
     .trim();
-  const videoId = extractVideoId(withoutDuplicateMarkers);
+  // Prefer the filename, then walk up the path: libraries frequently store an
+  // opaque filename (`001011`) inside a folder that carries the real code
+  // (`snos-382-uncensored-leak`), and ignoring the folder leaves the movie
+  // unidentifiable even though its code is right there.
+  const videoId =
+    extractVideoId(withoutDuplicateMarkers) ??
+    (filePath ? extractVideoIdFromPath(filePath) : null);
   const yearMatch = normalized.match(/\b(19\d{2}|20\d{2})\b/);
   const resolutionMatch = normalized.match(/\b(2160p|1080p|720p|480p|4k)\b/i);
 
@@ -1228,7 +1263,8 @@ async function resolveOnlineImportMetadata(
 export async function registerLocalFiles(
   database: DatabaseClient,
   filePaths: string[],
-  mode: LibraryMode = "normal"
+  mode: LibraryMode = "normal",
+  skipPortraitVideos = true
 ): Promise<{ added: number; skipped: number }> {
   let added = 0;
   let skipped = 0;
@@ -1246,7 +1282,7 @@ export async function registerLocalFiles(
     }
 
     const stem = path.basename(filePath, ext);
-    const parsed = parseMetadata(stem);
+    const parsed = parseMetadata(stem, filePath);
 
     let resolution = parsed.resolution;
     try {
@@ -1256,6 +1292,13 @@ export async function registerLocalFiles(
         else if (probe.height >= 1080) resolution = "1080P";
         else if (probe.height >= 720) resolution = "720P";
         else if (probe.height >= 480) resolution = "480P";
+      }
+      if (
+        skipPortraitVideos && probe.valid &&
+        require("./portraitVideo.cjs").isPortrait(probe.width, probe.height)
+      ) {
+        skipped++;
+        continue;
       }
     } catch { /* use filename-derived resolution if probe unavailable */ }
 
@@ -1299,16 +1342,49 @@ async function ensureUniquePath(initialPath: string): Promise<string> {
  *  EBUSY (file locked — retries up to 5× with 300 ms back-off). */
 // Use robust moveFile from fileService (handles long-path, locks, EXDEV, etc.)
 
-async function cleanupDirectory(directory: string): Promise<void> {
+/** Explorer droppings that make an otherwise empty folder non-removable. */
+const JUNK_DIR_ENTRIES = new Set(["Thumbs.db", "desktop.ini", ".DS_Store"]);
+
+/**
+ * Removes a source folder that a move has left empty.
+ *
+ * `fs.rmdir` refuses a non-empty directory, so a file written into the folder
+ * after the move — by Explorer, a download, or another app — turns this into a
+ * no-op instead of being swept away with it. The previous
+ * `fs.rm(dir, { recursive: true, force: true })` deleted the whole subtree, so
+ * anything that appeared between the emptiness check and the removal was lost.
+ *
+ * Junk is cleared by name first: those entries are the only reason an otherwise
+ * empty folder survives, and they are recreated by Explorer at will.
+ */
+export async function cleanupDirectory(directory: string): Promise<void> {
   if (!(await exists(directory))) {
     return;
   }
 
-  const remaining = await fs.readdir(directory);
-  const real = remaining.filter((f) => f !== "Thumbs.db" && f !== "desktop.ini" && f !== ".DS_Store");
-  if (real.length === 0) {
-    await fs.rm(directory, { recursive: true, force: true }).catch(() => undefined);
+  try {
+    await fs.rmdir(directory);
+    return;
+  } catch {
+    // Fall through: the folder is not empty, or it is momentarily locked.
   }
+
+  let entries: string[];
+  try {
+    entries = await fs.readdir(directory);
+  } catch {
+    return;
+  }
+
+  // Anything that is not known junk keeps the folder alive, untouched.
+  if (entries.length === 0 || entries.some((entry) => !JUNK_DIR_ENTRIES.has(entry))) {
+    return;
+  }
+
+  for (const entry of entries) {
+    await fs.unlink(path.join(directory, entry)).catch(() => undefined);
+  }
+  await fs.rmdir(directory).catch(() => undefined);
 }
 
 async function exists(candidate: string): Promise<boolean> {

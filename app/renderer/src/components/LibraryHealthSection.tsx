@@ -1,26 +1,34 @@
 import { useCallback, useEffect, useState } from "react";
 import type { FtsHealth, MovieRecord } from "../../../shared/contracts";
+import { t } from "../../../shared/uiStrings";
+import { useUiPreferences } from "../hooks/useUiPreferences";
 
 interface MissingActionState {
   busyId: string | null;
-}
-
-function formatStamp(iso: string | null): string {
-  if (!iso) {
-    return "never";
-  }
-  const date = new Date(iso);
-  return Number.isNaN(date.getTime()) ? iso : date.toLocaleString();
 }
 
 /** Settings panel for library health: the periodic missing-file sweep,
  *  the search-index (FTS trigram) readout, and per-movie relink/forget
  *  actions for entries whose source file has disappeared. */
 export function LibraryHealthSection() {
+  const { uiLanguage } = useUiPreferences();
+  const tr = (key: string, values?: Record<string, string | number>) => {
+    let value = t(key, uiLanguage);
+    for (const [name, replacement] of Object.entries(values ?? {})) value = value.replaceAll(`{${name}}`, String(replacement));
+    return value;
+  };
+  const formatStamp = (iso: string | null): string => {
+    if (!iso) {
+      return tr("health.never");
+    }
+    const date = new Date(iso);
+    return Number.isNaN(date.getTime()) ? iso : date.toLocaleString();
+  };
   const [health, setHealth] = useState<FtsHealth | null>(null);
   const [missing, setMissing] = useState<MovieRecord[]>([]);
   const [checking, setChecking] = useState(false);
   const [rebuilding, setRebuilding] = useState(false);
+  const [removingPortrait, setRemovingPortrait] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<MissingActionState["busyId"]>(null);
 
@@ -36,19 +44,21 @@ export function LibraryHealthSection() {
       setHealth(nextHealth);
       setStatus(
         missingMovies.length > 0
-          ? `Sweep finished — ${missingMovies.length} movie${missingMovies.length === 1 ? "" : "s"} missing its source file.`
-          : "Sweep finished — every source file is present."
+          ? tr(missingMovies.length === 1 ? "health.sweepMissingOne" : "health.sweepMissingMany", { count: missingMovies.length })
+          : tr("health.sweepClean")
       );
     } catch {
-      setStatus("Sweep failed — see the app logs.");
+      setStatus(tr("health.sweepFailed"));
     } finally {
       setChecking(false);
     }
-  }, []);
+  }, [uiLanguage]);
 
   useEffect(() => {
     void refresh();
-  }, [refresh]);
+    // The sweep itself is language-independent; only its wording follows the UI.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const handleRebuild = async () => {
     setRebuilding(true);
@@ -58,13 +68,39 @@ export function LibraryHealthSection() {
       setHealth(nextHealth);
       setStatus(
         rebuilt
-          ? `Search index rebuilt — ${nextHealth.ftsCount} of ${nextHealth.movieCount} movies indexed.`
-          : "Search index not used on this build; search runs on the LIKE path."
+          ? tr("health.rebuilt", { indexed: nextHealth.ftsCount, total: nextHealth.movieCount })
+          : tr("health.rebuildSkipped")
       );
     } catch {
-      setStatus("Rebuild failed — see the app logs.");
+      setStatus(tr("health.rebuildFailed"));
     } finally {
       setRebuilding(false);
+    }
+  };
+
+  // Probes every catalogued source file, then removes only portrait entries
+  // from the database. The confirmation dialog in main states that no file on
+  // disk is touched.
+  const handleRemovePortrait = async () => {
+    if (removingPortrait) return;
+    setRemovingPortrait(true);
+    setStatus(tr("health.portraitScanning"));
+    try {
+      const result = await window.desktopApi.removePortraitMovies();
+      if (result.cancelled) {
+        setStatus(tr("health.portraitCancelled"));
+        return;
+      }
+      if (result.removed.length === 0) {
+        setStatus(tr("health.portraitNone", { probed: result.probed, total: result.total }));
+        return;
+      }
+      setStatus(tr("health.portraitRemoved", { count: result.removed.length, missing: result.missing, unreadable: result.unreadable }));
+      await refresh();
+    } catch {
+      setStatus(tr("health.portraitFailed"));
+    } finally {
+      setRemovingPortrait(false);
     }
   };
 
@@ -76,14 +112,14 @@ export function LibraryHealthSection() {
     try {
       const result = await window.desktopApi.relinkMissingMovie(movie.id);
       if (result.ok) {
-        setStatus(`Relinked "${movie.title}" to ${result.sourcePath}`);
+        setStatus(tr("health.relinked", { title: movie.title, path: result.sourcePath ?? "" }));
         await refresh();
       } else if (result.error) {
         setStatus(result.error);
       }
       // Cancelled pickers change nothing.
     } catch {
-      setStatus("Relink failed — see the app logs.");
+      setStatus(tr("health.relinkFailed"));
     } finally {
       setBusyId(null);
     }
@@ -93,16 +129,16 @@ export function LibraryHealthSection() {
     if (busyId) {
       return;
     }
-    if (!window.confirm(`Forget "${movie.title}"? Only the library entry is removed; no file on disk is touched.`)) {
+    if (!window.confirm(tr("health.forgetConfirm", { title: movie.title }))) {
       return;
     }
     setBusyId(movie.id);
     try {
       const result = await window.desktopApi.forgetMissingMovie(movie.id);
-      setStatus(result.deleted ? `Removed "${movie.title}" from the library.` : "Entry was no longer missing; nothing removed.");
+      setStatus(result.deleted ? tr("health.forgotten", { title: movie.title }) : tr("health.notMissingAnymore"));
       await refresh();
     } catch {
-      setStatus("Forget failed — see the app logs.");
+      setStatus(tr("health.forgetFailed"));
     } finally {
       setBusyId(null);
     }
@@ -112,39 +148,38 @@ export function LibraryHealthSection() {
 
   return (
     <div className="panel">
-      <p className="eyebrow">Library health</p>
-      <h3>Missing files &amp; search index</h3>
-      <p className="subtle">
-        A background sweep runs every 30 seconds and flags library entries whose
-        video file is gone from disk; flagged entries are hidden from the library
-        and search until the file returns or you relink/remove them here.
-      </p>
+      <p className="eyebrow">{tr("health.eyebrow")}</p>
+      <h3>{tr("health.title")}</h3>
+      <p className="subtle">{tr("health.help")}</p>
 
       <ul className="plain-list">
         <li>
-          Search index:{" "}
+          {tr("health.index")}{" "}
           {health
             ? health.available
-              ? "FTS5 trigram (active)"
-              : "unavailable — search uses the LIKE path"
-            : "loading…"}
+              ? tr("health.indexActive")
+              : tr("health.indexUnavailable")
+            : tr("health.loading")}
         </li>
         {health?.available && (
           <li>
-            Indexed {health.ftsCount} of {health.movieCount} movies
-            {health.ftsCount !== health.movieCount ? " — out of sync, rebuild recommended" : ""}
+            {tr("health.indexed", { indexed: health.ftsCount, total: health.movieCount })}
+            {health.ftsCount !== health.movieCount ? tr("health.outOfSync") : ""}
           </li>
         )}
-        <li>Last sweep: {formatStamp(health?.lastSweepAt ?? null)}</li>
-        <li>Last index rebuild: {formatStamp(health?.lastRebuildAt ?? null)}</li>
+        <li>{tr("health.lastSweep", { when: formatStamp(health?.lastSweepAt ?? null) })}</li>
+        <li>{tr("health.lastRebuild", { when: formatStamp(health?.lastRebuildAt ?? null) })}</li>
       </ul>
 
       {recentSweeps.length > 0 && (
         <ul className="plain-list">
           {recentSweeps.map((sample, index) => (
             <li key={`${sample.at}-${index}`}>
-              {formatStamp(sample.at)} — {sample.durationMs} ms, {sample.changedRows} change
-              {sample.changedRows === 1 ? "" : "s"}
+              {tr(sample.changedRows === 1 ? "health.sweepSampleOne" : "health.sweepSampleMany", {
+                when: formatStamp(sample.at),
+                ms: sample.durationMs,
+                count: sample.changedRows
+              })}
             </li>
           ))}
         </ul>
@@ -157,7 +192,7 @@ export function LibraryHealthSection() {
           onClick={() => void refresh()}
           type="button"
         >
-          {checking ? "Sweeping…" : "Check now"}
+          {checking ? tr("health.sweeping") : tr("health.checkNow")}
         </button>
         <button
           className="secondary-button"
@@ -165,7 +200,15 @@ export function LibraryHealthSection() {
           onClick={() => void handleRebuild()}
           type="button"
         >
-          {rebuilding ? "Rebuilding…" : "Rebuild search index"}
+          {rebuilding ? tr("health.rebuilding") : tr("health.rebuild")}
+        </button>
+        <button
+          className="secondary-button"
+          disabled={checking || rebuilding || removingPortrait}
+          onClick={() => void handleRemovePortrait()}
+          type="button"
+        >
+          {removingPortrait ? tr("health.portraitScanning") : tr("health.portraitRemove")}
         </button>
       </div>
       {status && (
@@ -174,9 +217,9 @@ export function LibraryHealthSection() {
         </p>
       )}
 
-      <h3 style={{ marginTop: "0.75rem" }}>Missing source files</h3>
+      <h3 style={{ marginTop: "0.75rem" }}>{tr("health.missingTitle")}</h3>
       {missing.length === 0 ? (
-        <p className="muted-inline">No missing source files.</p>
+        <p className="muted-inline">{tr("health.noneMissing")}</p>
       ) : (
         <ul className="plain-list">
           {missing.map((movie) => (
@@ -190,7 +233,7 @@ export function LibraryHealthSection() {
                   onClick={() => void handleRelink(movie)}
                   type="button"
                 >
-                  {busyId === movie.id ? "Working…" : "Relink…"}
+                  {busyId === movie.id ? tr("health.working") : tr("health.relink")}
                 </button>
                 <button
                   className="ghost-button"
@@ -198,7 +241,7 @@ export function LibraryHealthSection() {
                   onClick={() => void handleForget(movie)}
                   type="button"
                 >
-                  Forget
+                  {tr("health.forget")}
                 </button>
               </span>
             </li>

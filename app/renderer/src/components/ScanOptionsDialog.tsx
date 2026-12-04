@@ -1,4 +1,21 @@
 import type { LibraryMode, OrganizationSettings, ScanAutomationOptions } from "../../../shared/contracts";
+import { useUiPreferences } from "../hooks/useUiPreferences";
+
+const scanDialogZh: Record<string, string> = {
+  "Original locations on connected drives": "已连接磁盘上的原始位置",
+  Scan: "扫描", "Normal mode": "普通模式", "Gentle mode": "温和模式", setup: "设置",
+  'JAV-only scan: files without a recognizable movie code in the filename or immediate folder are skipped. Turn off "JAV-only" below to import all video files.': "仅扫描 JAV：文件名或当前文件夹中没有可识别番号的文件将被跳过。关闭下方“仅扫描 JAV”即可导入所有视频文件。",
+  "All video files will be imported regardless of filename pattern.": "无论文件名格式如何，都会导入所有视频文件。", " Original files are kept.": " 原始文件将保留。",
+  "Whole system": "整个系统", "Saved folders": "已保存的文件夹", "New folder": "新文件夹", Normal: "普通", Gentle: "温和",
+  "Scan source": "扫描来源", "Whole system — connected drives, no moving": "整个系统 — 扫描已连接的磁盘，不移动文件", "Scan saved library folders": "扫描已保存的媒体库文件夹", "Choose a new folder": "选择新文件夹",
+  "Library folder destination": "媒体库目标文件夹", "Original video locations — no destination folder needed": "视频原始位置 — 无需目标文件夹", "Not set. Imported files stay under the scanned root unless organization options move them.": "尚未设置。除非整理选项移动文件，否则导入的文件会保留在扫描根目录下。", "Set a library path in Settings ": "请在设置中设置媒体库路径 ", "Library storage": "媒体库存储",
+  "File handling": "文件处理", "Use your filename template to rename videos and matching sidecars in their current folders.": "使用文件名模板，在当前文件夹中重命名视频及匹配的附属文件。", "Videos and matched subtitles will be moved into your library folder structure.": "视频及匹配的字幕将移动到媒体库文件夹结构中。", "Videos and local subtitles stay at their original paths. Optional MP4 conversion creates a new file and keeps the original. No renaming or poster sidecars. Duplicate cleanup runs only if you select it below. Optional subtitle downloads add a new file beside the video.": "视频和本地字幕保留在原路径。可选的 MP4 转换会生成新文件并保留原文件。不重命名或添加海报附属文件。只有在下方选择后才会清理重复文件。可选下载的字幕会作为新文件放在视频旁边。",
+  "Scan options": "扫描选项", "Import in place — keep files in their original folders": "原位导入 — 文件保留在原文件夹", "Rename only — keep files in their current folders": "仅重命名 — 文件保留在当前文件夹", "Move and rename files into library folders": "将文件移动并重命名到媒体库文件夹",
+  "JAV-only scan — skip files without a recognizable movie code (e.g. ABC-123, FC2-PPV-123456)": "仅扫描 JAV — 跳过没有可识别番号的文件（例如 ABC-123、FC2-PPV-123456）", "Skip portrait videos — vertical videos are not added to the library": "跳过竖屏视频 — 竖屏视频不会加入媒体库", "Auto-rename using metadata — use online title (JAVDatabase, JavDB, IMDb, TMDB) for file and folder names": "根据元数据自动重命名 — 使用在线标题（JAVDatabase、JavDB、IMDb、TMDB）作为文件和文件夹名称",
+  "Skip unfinished or damaged videos (checks file stability and video data)": "跳过未完成或损坏的视频（检查文件稳定性和视频数据）", "Prefer better quality": "优先选择更高画质", "Auto-resolve duplicate videos — keep highest resolution in library; keep all files on disk": "自动处理重复视频 — 媒体库中保留最高分辨率版本；磁盘上的所有文件均保留", "Auto-resolve duplicates and keep the best file (deletes lower-quality duplicates)": "自动处理重复项并保留最佳文件（删除较低画质的重复文件）", "Scan all subfolders": "扫描所有子文件夹", "Resolve long file paths for new MP4 and subtitle files (keep originals unchanged)": "为新建的 MP4 和字幕文件解决路径过长问题（原文件保持不变）", "Resolve long file paths (applies when moving or renaming)": "解决文件路径过长问题（移动或重命名时生效）", "Convert to MP4 — keep original file": "转换为 MP4 — 保留原文件", "Auto-match local subtitle files": "自动匹配本地字幕文件", "Download from SubtitleCat when no local subtitle matches": "没有匹配的本地字幕时从 SubtitleCat 下载", "Preferred SubtitleCat language": "SubtitleCat 首选语言",
+  "Chinese Simplified": "简体中文", "Chinese Traditional": "繁体中文", Chinese: "中文", English: "英语", Japanese: "日语", Korean: "韩语", French: "法语", Spanish: "西班牙语", German: "德语", Portuguese: "葡萄牙语", Thai: "泰语", Vietnamese: "越南语", Indonesian: "印度尼西亚语", Arabic: "阿拉伯语", Russian: "俄语", Italian: "意大利语",
+  "Add to Normal Mode": "添加到普通模式", "Add to Gentle Mode": "添加到温和模式", "Scan whole system (no moving)": "扫描整个系统（不移动文件）", "Rescan saved folders": "重新扫描已保存的文件夹", "Scan chosen folder": "扫描所选文件夹", Cancel: "取消"
+};
 
 interface ScanOptionsDialogProps {
   pendingScanMode: LibraryMode;
@@ -21,9 +38,11 @@ export function ScanOptionsDialog({
   onConfirm,
   onClose,
 }: ScanOptionsDialogProps) {
+  const { uiLanguage } = useUiPreferences();
+  const text = (value: string) => uiLanguage === "zh" ? scanDialogZh[value] ?? value : value;
   const systemScan = scanSourceMode === "system";
   const renameOnly = !systemScan && scanOptionsDraft.renameOnly === true;
-  const libraryPath = systemScan ? "Original locations on connected drives" :
+  const libraryPath = systemScan ? text("Original locations on connected drives") :
     pendingScanMode === "normal"
       ? organizationDraft.normalLibraryPath
       : organizationDraft.gentleLibraryPath;
@@ -33,24 +52,24 @@ export function ScanOptionsDialog({
       <div className="modal-card scan-modal">
         <div className="scan-modal-header">
           <div>
-            <p className="eyebrow">Scan</p>
-            <h3>{pendingScanMode === "normal" ? "Normal mode" : "Gentle mode"} setup</h3>
+            <p className="eyebrow">{text("Scan")}</p>
+            <h3>{text(pendingScanMode === "normal" ? "Normal mode" : "Gentle mode")} {text("setup")}</h3>
             <p className="subtle">
-              {scanOptionsDraft.javOnly !== false
+              {text(scanOptionsDraft.javOnly !== false
                 ? "JAV-only scan: files without a recognizable movie code in the filename or immediate folder are skipped. Turn off \"JAV-only\" below to import all video files."
-                : "All video files will be imported regardless of filename pattern."}
-              {" Original files are kept."}
+                : "All video files will be imported regardless of filename pattern.")}
+              {text(" Original files are kept.")}
             </p>
           </div>
           <div className="scan-modal-badges">
-            <span>{systemScan ? "Whole system" : scanSourceMode === "saved" ? "Saved folders" : "New folder"}</span>
-            <span>{pendingScanMode === "normal" ? "Normal" : "Gentle"}</span>
+            <span>{text(systemScan ? "Whole system" : scanSourceMode === "saved" ? "Saved folders" : "New folder")}</span>
+            <span>{text(pendingScanMode === "normal" ? "Normal" : "Gentle")}</span>
           </div>
         </div>
 
         {/* ── SECTION 0: Scan source ── */}
         <div className="scan-section">
-          <p className="scan-section-label">🧭 Scan source</p>
+          <p className="scan-section-label">🧭 {text("Scan source")}</p>
           <div className="options-grid">
             <label className="toggle-field">
               <input checked={scanSourceMode === "system"} type="radio" name="scan-source" onChange={() => {
@@ -67,7 +86,7 @@ export function ScanOptionsDialog({
                 onChangeScanOption("scanAllSubfolders", true);
                 onChangeScanOption("autoMatchSubtitle", true);
               }} />
-              <span>Whole system — connected drives, no moving</span>
+              <span>{text("Whole system — connected drives, no moving")}</span>
             </label>
             <label className="toggle-field">
               <input
@@ -76,7 +95,7 @@ export function ScanOptionsDialog({
                 type="radio"
                 name="scan-source"
               />
-              <span>Scan saved library folders</span>
+              <span>{text("Scan saved library folders")}</span>
             </label>
             <label className="toggle-field">
               <input
@@ -85,22 +104,22 @@ export function ScanOptionsDialog({
                 type="radio"
                 name="scan-source"
               />
-              <span>Choose a new folder</span>
+              <span>{text("Choose a new folder")}</span>
             </label>
           </div>
         </div>
 
         {/* ── SECTION 1: Library destination ── */}
         <div className="scan-section">
-          <p className="scan-section-label">Library folder destination</p>
+          <p className="scan-section-label">{text("Library folder destination")}</p>
           <div className="scan-library-path">
             {!scanOptionsDraft.moveRename ? (
-              <span>Original video locations — no destination folder needed</span>
+              <span>{text("Original video locations — no destination folder needed")}</span>
             ) : libraryPath || (
               <span className="muted-inline">
-                Not set. Imported files stay under the scanned root unless organization options move them.
+                {text("Not set. Imported files stay under the scanned root unless organization options move them.")}
                 <br />
-                <small>Set a library path in Settings {">"} Library storage</small>
+                <small>{text("Set a library path in Settings ")}{">"} {text("Library storage")}</small>
               </span>
             )}
             {scanOptionsDraft.moveRename && libraryPath && (
@@ -111,17 +130,17 @@ export function ScanOptionsDialog({
 
         {/* ── SECTION 2: File handling ── */}
         <div className="scan-section">
-          <p className="scan-section-label">File handling</p>
+          <p className="scan-section-label">{text("File handling")}</p>
           <p className="subtle" style={{ margin: "0.25rem 0 0" }}>
-            {renameOnly ? "Use your filename template to rename videos and matching sidecars in their current folders." : scanOptionsDraft.moveRename
+            {text(renameOnly ? "Use your filename template to rename videos and matching sidecars in their current folders." : scanOptionsDraft.moveRename
               ? "Videos and matched subtitles will be moved into your library folder structure."
-              : "Videos and local subtitles stay at their original paths. Optional MP4 conversion creates a new file and keeps the original. No renaming or poster sidecars. Duplicate cleanup runs only if you select it below. Optional subtitle downloads add a new file beside the video."}
+              : "Videos and local subtitles stay at their original paths. Optional MP4 conversion creates a new file and keeps the original. No renaming or poster sidecars. Duplicate cleanup runs only if you select it below. Optional subtitle downloads add a new file beside the video.")}
           </p>
         </div>
 
         {/* ── SECTION 3: Scan options ── */}
         <div className="scan-section">
-          <p className="scan-section-label">⚙️ Scan options</p>
+          <p className="scan-section-label">⚙️ {text("Scan options")}</p>
           <div className="scan-options-grid">
             <label className="toggle-field">
               <input
@@ -132,13 +151,13 @@ export function ScanOptionsDialog({
                 name="import-placement"
               />
               <span>
-                Import in place — keep files in their original folders
+                {text("Import in place — keep files in their original folders")}
               </span>
             </label>
             <label className="toggle-field">
               <input disabled={systemScan} checked={renameOnly} type="radio" name="import-placement"
                 onChange={() => { onChangeScanOption("moveRename", false); onChangeScanOption("renameOnly", true); }} />
-              <span>Rename only — keep files in their current folders</span>
+              <span>{text("Rename only — keep files in their current folders")}</span>
             </label>
             <label className="toggle-field">
               <input
@@ -148,7 +167,7 @@ export function ScanOptionsDialog({
                 type="radio"
                 name="import-placement"
               />
-              <span>Move and rename files into library folders</span>
+              <span>{text("Move and rename files into library folders")}</span>
             </label>
             <label className="toggle-field">
               <input
@@ -156,7 +175,15 @@ export function ScanOptionsDialog({
                 onChange={(e) => onChangeScanOption("javOnly", e.target.checked)}
                 type="checkbox"
               />
-              <span>JAV-only scan — skip files without a recognizable movie code (e.g. ABC-123, FC2-PPV-123456)</span>
+              <span>{text("JAV-only scan — skip files without a recognizable movie code (e.g. ABC-123, FC2-PPV-123456)")}</span>
+            </label>
+            <label className="toggle-field">
+              <input
+                checked={scanOptionsDraft.skipPortraitVideos !== false}
+                onChange={(e) => onChangeScanOption("skipPortraitVideos", e.target.checked)}
+                type="checkbox"
+              />
+              <span>{text("Skip portrait videos — vertical videos are not added to the library")}</span>
             </label>
             <label className="toggle-field">
               <input
@@ -165,7 +192,7 @@ export function ScanOptionsDialog({
                 onChange={(e) => onChangeScanOption("autoMetadataRename", e.target.checked)}
                 type="checkbox"
               />
-              <span>Auto-rename using metadata — use online title (JAVDatabase, JavDB, IMDb, TMDB) for file and folder names</span>
+              <span>{text("Auto-rename using metadata — use online title (JAVDatabase, JavDB, IMDb, TMDB) for file and folder names")}</span>
             </label>
             <label className="toggle-field">
               <input
@@ -173,7 +200,7 @@ export function ScanOptionsDialog({
                 onChange={(e) => onChangeScanOption("importOnlyCompleteVideos", e.target.checked)}
                 type="checkbox"
               />
-              <span>Skip unfinished or damaged videos (checks file stability and video data)</span>
+              <span>{text("Skip unfinished or damaged videos (checks file stability and video data)")}</span>
             </label>
             <label className="toggle-field">
               <input
@@ -182,7 +209,7 @@ export function ScanOptionsDialog({
                 onChange={(e) => onChangeScanOption("importBetterQuality", e.target.checked)}
                 type="checkbox"
               />
-              <span>Prefer better quality</span>
+              <span>{text("Prefer better quality")}</span>
             </label>
             <label className="toggle-field">
               <input
@@ -191,7 +218,7 @@ export function ScanOptionsDialog({
                 onChange={(e) => onChangeScanOption("autoResolveDuplicates", e.target.checked)}
                 type="checkbox"
               />
-              <span>{systemScan ? "Auto-resolve duplicate videos — keep highest resolution in library; keep all files on disk" : "Auto-resolve duplicates and keep the best file (deletes lower-quality duplicates)"}</span>
+              <span>{text(systemScan ? "Auto-resolve duplicate videos — keep highest resolution in library; keep all files on disk" : "Auto-resolve duplicates and keep the best file (deletes lower-quality duplicates)")}</span>
             </label>
             <label className="toggle-field">
               <input
@@ -200,7 +227,7 @@ export function ScanOptionsDialog({
                 onChange={(e) => onChangeScanOption("scanAllSubfolders", e.target.checked)}
                 type="checkbox"
               />
-              <span>Scan all subfolders</span>
+              <span>{text("Scan all subfolders")}</span>
             </label>
             <label className="toggle-field">
               <input
@@ -208,7 +235,7 @@ export function ScanOptionsDialog({
                 onChange={(e) => onChangeScanOption("resolveLongPath", e.target.checked)}
                 type="checkbox"
               />
-              <span>{systemScan ? "Resolve long file paths for new MP4 and subtitle files (keep originals unchanged)" : "Resolve long file paths (applies when moving or renaming)"}</span>
+              <span>{text(systemScan ? "Resolve long file paths for new MP4 and subtitle files (keep originals unchanged)" : "Resolve long file paths (applies when moving or renaming)")}</span>
             </label>
             <label className="toggle-field">
               <input
@@ -217,7 +244,7 @@ export function ScanOptionsDialog({
                 onChange={(e) => onChangeScanOption("autoConvertToMp4", e.target.checked)}
                 type="checkbox"
               />
-              <span>Convert to MP4 — keep original file</span>
+              <span>{text("Convert to MP4 — keep original file")}</span>
             </label>
             <label className="toggle-field">
               <input
@@ -226,7 +253,7 @@ export function ScanOptionsDialog({
                 onChange={(e) => onChangeScanOption("autoMatchSubtitle", e.target.checked)}
                 type="checkbox"
               />
-              <span>Auto-match local subtitle files</span>
+              <span>{text("Auto-match local subtitle files")}</span>
             </label>
             <label className="toggle-field">
               <input
@@ -237,10 +264,10 @@ export function ScanOptionsDialog({
                 }
                 type="checkbox"
               />
-              <span>Download from SubtitleCat when no local subtitle matches</span>
+              <span>{text("Download from SubtitleCat when no local subtitle matches")}</span>
             </label>
             <label className="toggle-field">
-              <span>Preferred SubtitleCat language</span>
+              <span>{text("Preferred SubtitleCat language")}</span>
               <select
                 value={scanOptionsDraft.preferredSubtitleLanguage}
                 onChange={(e) =>
@@ -248,22 +275,22 @@ export function ScanOptionsDialog({
                 }
                 disabled={renameOnly || !scanOptionsDraft.autoDownloadSubtitleFromSubtitleCat}
               >
-                <option value="zh-hans">Chinese Simplified</option>
-                <option value="zh-hant">Chinese Traditional</option>
-                <option value="zh">Chinese</option>
-                <option value="en">English</option>
-                <option value="ja">Japanese</option>
-                <option value="ko">Korean</option>
-                <option value="fr">French</option>
-                <option value="es">Spanish</option>
-                <option value="de">German</option>
-                <option value="pt">Portuguese</option>
-                <option value="th">Thai</option>
-                <option value="vi">Vietnamese</option>
-                <option value="id">Indonesian</option>
-                <option value="ar">Arabic</option>
-                <option value="ru">Russian</option>
-                <option value="it">Italian</option>
+                <option value="zh-hans">{text("Chinese Simplified")}</option>
+                <option value="zh-hant">{text("Chinese Traditional")}</option>
+                <option value="zh">{text("Chinese")}</option>
+                <option value="en">{text("English")}</option>
+                <option value="ja">{text("Japanese")}</option>
+                <option value="ko">{text("Korean")}</option>
+                <option value="fr">{text("French")}</option>
+                <option value="es">{text("Spanish")}</option>
+                <option value="de">{text("German")}</option>
+                <option value="pt">{text("Portuguese")}</option>
+                <option value="th">{text("Thai")}</option>
+                <option value="vi">{text("Vietnamese")}</option>
+                <option value="id">{text("Indonesian")}</option>
+                <option value="ar">{text("Arabic")}</option>
+                <option value="ru">{text("Russian")}</option>
+                <option value="it">{text("Italian")}</option>
               </select>
             </label>
             <label className="toggle-field">
@@ -274,7 +301,7 @@ export function ScanOptionsDialog({
                 }
                 type="checkbox"
               />
-              <span>Add to Normal Mode</span>
+              <span>{text("Add to Normal Mode")}</span>
             </label>
             <label className="toggle-field">
               <input
@@ -284,17 +311,17 @@ export function ScanOptionsDialog({
                 }
                 type="checkbox"
               />
-              <span>Add to Gentle Mode</span>
+              <span>{text("Add to Gentle Mode")}</span>
             </label>
           </div>
         </div>
 
         <div className="inline-actions scan-modal-actions">
           <button className="primary-button" onClick={onConfirm} type="button">
-            {scanSourceMode === "system" ? "Scan whole system (no moving)" : scanSourceMode === "saved" ? "Rescan saved folders" : "Scan chosen folder"}
+            {text(scanSourceMode === "system" ? "Scan whole system (no moving)" : scanSourceMode === "saved" ? "Rescan saved folders" : "Scan chosen folder")}
           </button>
           <button className="ghost-button" onClick={onClose} type="button">
-            Cancel
+            {text("Cancel")}
           </button>
         </div>
       </div>

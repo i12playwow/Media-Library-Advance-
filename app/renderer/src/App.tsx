@@ -56,7 +56,7 @@ import {
   buildOrganizationPreview,
   getRejectedStatusLabel,
 } from "./utils";
-import { SORT_LABELS } from "../../shared/librarySort";
+import { SORT_LABELS, SORT_LABEL_KEYS } from "../../shared/librarySort";
 
 const pages: { id: AppPage; label: string }[] = [
   { id: "home", label: "Home" },
@@ -69,7 +69,11 @@ const pages: { id: AppPage; label: string }[] = [
 /** Sidebar entries that are views of the same Browse panel. */
 const BROWSE_PAGES: AppPage[] = ["library", "actresses"];
 
-const SORT_OPTIONS = Object.entries(SORT_LABELS).map(([value, label]) => ({ value, label }));
+const SORT_OPTIONS = (Object.keys(SORT_LABELS) as Array<keyof typeof SORT_LABELS>).map((value) => ({
+  value,
+  label: SORT_LABELS[value],
+  labelKey: SORT_LABEL_KEYS[value]
+}));
 
 const PAGE_SIZE = 200;
 
@@ -647,6 +651,18 @@ export function App() {
   // onGentleUnlockResult); main never emitted a second gentle:toggled
   // signal, so that dead subscription is gone.
 
+  const uiPreferences = useMemo(() => ({
+    titleLanguage: appState?.titleLanguage ?? "en",
+    uiLanguage: appState?.uiLanguage ?? "en",
+    setTitleLanguage: (language: TitleLanguage) => {
+      void desktopApi?.setTitleLanguage(language).then((next) => setAppState(next));
+    },
+    setUiLanguage: (language: UiLanguage) => {
+      void desktopApi?.setUiLanguage(language).then((next) => setAppState(next));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }), [appState?.titleLanguage, appState?.uiLanguage, desktopApi]);
+
   if (!desktopApi) {
     return (
       <div className="loading-shell">
@@ -689,24 +705,6 @@ export function App() {
     void loadMovieIntoPlayer(movie);
     setPlayerPopupOpen(true);
   }
-
-  // Language preferences: saved immediately, the returned shell state drives
-  // every surface through UiPreferencesContext.
-  function handleSetTitleLanguage(language: TitleLanguage): void {
-    void desktopApi.setTitleLanguage(language).then((next) => setAppState(next));
-  }
-
-  function handleSetUiLanguage(language: UiLanguage): void {
-    void desktopApi.setUiLanguage(language).then((next) => setAppState(next));
-  }
-
-  const uiPreferences = useMemo(() => ({
-    titleLanguage: appState.titleLanguage,
-    uiLanguage: appState.uiLanguage,
-    setTitleLanguage: handleSetTitleLanguage,
-    setUiLanguage: handleSetUiLanguage
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }), [appState.titleLanguage, appState.uiLanguage]);
 
   // Sidebar page names follow the interface language.
   const localizedPages = pages.map((page) => ({
@@ -1048,6 +1046,7 @@ export function App() {
         <PageSlot active={activePage === "settings"} name="settings">
           <SettingsPage
             appState={appState}
+            selectedMovieIds={selectedIds}
             metadataDraft={metadataDraft}
             setMetadataDraft={setMetadataDraft}
             onSaveMetadataSettings={handleSaveMetadataSettings}

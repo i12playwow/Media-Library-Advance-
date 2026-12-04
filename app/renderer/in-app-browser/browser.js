@@ -39,6 +39,7 @@ const videoPicker = el('video-picker');
 const videoChoices = el('video-choices');
 const selectVideos = el('select-videos');
 const addVideos = el('add-videos');
+const startSelectedVideosButton = el('start-selected-videos');
 const videoLinks = el('video-links');
 const panel = el('download-panel');
 const links = el('download-links');
@@ -54,6 +55,7 @@ const pickerStatus = el('link-picker-status');
 const choices = el('link-choices');
 const selectLinks = el('select-download-links');
 const addLinks = el('add-download-links');
+const startSelectedLinksButton = el('start-selected-links');
 
 const SHIELD_TITLES = {
   strict: 'Shields up: strict',
@@ -73,12 +75,16 @@ const stripPrefix = message => message?.replace(/^Error invoking remote method '
 // ── Selection helpers for the link/video pickers ─────────────────────────────
 
 function updateSelection() {
-  addLinks.disabled = !choices.querySelector('input:checked');
+  const hasSelection = Boolean(choices.querySelector('input:checked'));
+  addLinks.disabled = !hasSelection;
+  startSelectedLinksButton.disabled = !hasSelection;
   selectLinks.textContent = choices.querySelector('input:not(:checked)') ? 'Select all' : 'Clear selection';
 }
 
 function updateVideoSelection() {
-  addVideos.disabled = !videoChoices.querySelector('input:checked');
+  const hasSelection = Boolean(videoChoices.querySelector('input:checked'));
+  addVideos.disabled = !hasSelection;
+  startSelectedVideosButton.disabled = !hasSelection;
   selectVideos.textContent = videoChoices.querySelector('input:not(:checked)') ? 'Select all' : 'Clear selection';
 }
 
@@ -123,6 +129,22 @@ addLinks.addEventListener('click', () => {
   pickerStatus.textContent = `${selected.length} selected · ${combined.length} links ready to download.`;
   picker.hidden = true;
 });
+startSelectedLinksButton.addEventListener('click', () => {
+  const selected = Array.from(choices.querySelectorAll('input:checked'), input => input.value);
+  void startSelectedPageLinks(selected);
+});
+
+async function startSelectedPageLinks(urls) {
+  if (!urls.length) return;
+  pickerStatus.textContent = 'Choosing a download folder…';
+  try {
+    await toolbar.command('startDownloads', urls.join('\n'));
+    if (lastState && !lastState.showingDownloads) await toolbar.command('downloads');
+    pickerStatus.textContent = `${urls.length} selected link${urls.length === 1 ? '' : 's'} sent to the download queue.`;
+  } catch (error) {
+    pickerStatus.textContent = stripPrefix(error.message) || 'Could not start the selected downloads.';
+  }
+}
 
 // ── Video finder (offline saving) ────────────────────────────────────────────
 
@@ -178,9 +200,24 @@ addVideos.addEventListener('click', () => {
     return;
   }
   videoLinks.value = combined.join('\n');
-  videoStatus.textContent = `${selected.length} selected · ${combined.length} video links ready. Open Downloads to start saving.`;
+  videoStatus.textContent = `${selected.length} selected · ${combined.length} video links ready. Use Downloads to start saving.`;
   videoPicker.hidden = true;
 });
+startSelectedVideosButton.addEventListener('click', () => {
+  const selected = Array.from(videoChoices.querySelectorAll('input:checked'), input => input.value);
+  void startSelectedVideos(selected);
+});
+
+async function startSelectedVideos(urls) {
+  if (!urls.length) return;
+  try {
+    await toolbar.command('startDownloads', urls.join('\n'));
+    if (lastState && !lastState.showingDownloads) await toolbar.command('downloads');
+    videoStatus.textContent = `${urls.length} selected media item${urls.length === 1 ? '' : 's'} sent to the download queue.`;
+  } catch (error) {
+    videoStatus.textContent = stripPrefix(error.message) || 'Could not start the selected downloads.';
+  }
+}
 
 // ── Command plumbing ─────────────────────────────────────────────────────────
 

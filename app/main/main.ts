@@ -16,13 +16,50 @@ import { extractSubtitleLanguage } from "../services/libraryScanner";
 import { readGuardsChainState, readGuardsChainSegments } from "../services/guardsChain";
 import { SUBTITLE_EXTENSIONS, VIDEO_EXTENSIONS } from "../shared/contracts";
 import { enrichMoviePoster } from "../services/metadataService";
+import { extractVideoIdFromPath } from "../shared/videoId";
+import { isOrganizationSentinel } from "../shared/organizationTemplates";
 import { fetchSubtitleCatResults } from "../services/subtitleCat";
-import { runFfmpeg } from "../services/ffmpegService";
+import { runFfmpeg, probeVideoFile } from "../services/ffmpegService";
 import { resolveDuplicateGroup } from "../services/duplicateResolution";
+import { preserveExistingFile } from "../services/subtitleBackup";
 import { canAccessMovie, scanRootsForSession } from "../services/gentleGate";
 import { createMediaProcessingQueue } from "../services/mediaProcessingQueue";
+// Untyped CommonJS service (like the other `require`d .cjs services in this
+// file): the factory is validated by its callers and the shared contracts.
+const { createLibraryBackup } = require("../services/libraryBackup.cjs") as {
+  createLibraryBackup: (options: {
+    resolveDatabase: () => DatabaseClient;
+    isGentleUnlocked: () => boolean;
+    onProgress?: (progress: BackupProgress) => void;
+  }) => {
+    run: (request: BackupRequest) => Promise<BackupResult>;
+    summary: (movieIds?: string[]) => BackupSummary;
+    writeManifest: (request: BackupRequest) => Promise<BackupManifestResult>;
+    cancel: () => void;
+  };
+};
+const { createCatalogSnapshot } = require("../services/catalogSnapshot.cjs") as {
+  createCatalogSnapshot: (options: {
+    resolveDatabase: () => DatabaseClient;
+    isGentleUnlocked: () => boolean;
+    isMovieAllowed?: (movie: { library_mode?: string }) => boolean;
+  }) => {
+    write: (request: { destination?: string; fileName?: string }) => Promise<CatalogSnapshotWriteResult>;
+    list: (folder: string) => Promise<CatalogSnapshotFile[]>;
+    inspect: (file?: string) => Promise<CatalogSnapshotInspectResult>;
+    restore: (request: { file?: string }) => Promise<CatalogSnapshotRestoreResult>;
+  };
+};
 import type {
   AppShellState,
+  BackupManifestResult,
+  BackupProgress,
+  BackupResult,
+  BackupSummary,
+  CatalogSnapshotFile,
+  CatalogSnapshotInspectResult,
+  CatalogSnapshotRestoreResult,
+  CatalogSnapshotWriteResult,
   MetadataSettings,
   LibraryMode,
   LibraryRoots,
@@ -68,6 +105,13 @@ let mainWindow: BrowserWindowType | null = null;
 let database: DatabaseClient;
 let gentleUnlocked = false;
 let activeScanToken: CancelToken | null = null;
+// One backup at a time: two concurrent runs would race on the same target
+// files and double the disk I/O for no benefit.
+interface BackupRequest {
+  destination?: string;
+  movieIds?: string[];
+}
+let activeBackup: ReturnType<typeof createLibraryBackup> | null = null;
 const activeSubtitleModelDownloads = new Map<SubtitleGenerationOptions["model"], Promise<SubtitleModelDownloadResult>>();
 let mediaProcessingQueue: ReturnType<typeof createMediaProcessingQueue>;
 let translationProvider: SubtitleTranslationProvider = "local";
@@ -115,7 +159,12 @@ function createWindow(): void {
     minHeight: 760,
     title: `MLA+ ${app.getVersion()}`,
     icon: resolveAppIconPath(),
-    backgroundColor: "#0f1217",
+    // The window stays hidden until its first frame is painted. Showing it
+    // earlier exposes an unpainted (white) surface for a few hundred ms, which
+    // reads as a bright flash before the dark shell appears. `ready-to-show`
+    // fires exactly when the renderer has produced that first frame.
+    show: false,
+    backgroundColor: "#0b0d11",
     // Frameless look: the OS title bar is hidden, native minimize/maximize/
     // close buttons overlay the top-right corner (incl. Win11 snap layouts),
     // and the window keeps its resize borders — so the app can still be
@@ -123,7 +172,7 @@ function createWindow(): void {
     // so no menu row peeks below the hidden title bar (Alt reveals it).
     titleBarStyle: "hidden",
     titleBarOverlay: {
-      color: "#0f1217",
+      color: "#0b0d11",
       symbolColor: "#ffffff",
       height: 40
     },
@@ -141,6 +190,19 @@ function createWindow(): void {
   } else {
     void mainWindow.loadFile(path.join(__dirname, "../renderer/index.html"));
   }
+
+  // Reveal only once the renderer has painted something. Without this the OS
+  // shows the window while the document is still blank, and the app appears to
+  // flash before the UI lands. The fallback timer covers the case where the
+  // first frame is never reported (e.g. a GPU/driver hiccup) so the window can
+  // never stay invisible forever.
+  const showWindow = () => {
+    if (!mainWindow || mainWindow.isDestroyed() || mainWindow.isVisible()) return;
+    mainWindow.show();
+  };
+  mainWindow.once("ready-to-show", showWindow);
+  const showFallback = setTimeout(showWindow, 4000);
+  mainWindow.once("closed", () => clearTimeout(showFallback));
 
   // Forward renderer console messages to the main process terminal for debugging
   mainWindow.webContents.on("console-message", (_event, level, message, line, sourceId) => {
@@ -727,11 +789,8 @@ async function runSubtitleGeneration(movie: MovieRecord, options: SubtitleGenera
           throw new Error("Faster-Whisper-XXL finished but no subtitle file was written.");
         }
         if (path.resolve(producedPath) !== path.resolve(finalTargetPath)) {
-          try {
-            fs.rmSync(finalTargetPath, { force: true });
-          } catch {
-            // Existing file may be locked; rename will surface the real error.
-          }
+          // Keep the subtitle already at the target instead of deleting it.
+          preserveExistingFile(finalTargetPath);
           fs.renameSync(producedPath, finalTargetPath);
         }
 
@@ -758,6 +817,35 @@ async function runSubtitleGeneration(movie: MovieRecord, options: SubtitleGenera
       }
     });
   });
+}
+
+/**
+ * Recovers movie codes from the file path and persists them.
+ *
+ * Purely local: no network, no directory scan, no file moves. It exists because
+ * earlier versions only looked at the filename, so a movie stored as
+ * `snos-382-uncensored-leak/001011.mp4` was left with no code at all even though
+ * the code was visible in its folder name. Rows whose stored code is a leftover
+ * placeholder (`DVD-ID`) are included, since that value carries no information.
+ *
+ * Safe to run on every start: it only writes when a *different, usable* code is
+ * found, and `UPDATE`-ing the same value costs nothing.
+ */
+function repairMovieVideoIds(): number {
+  const candidates = database.listMoviesNeedingVideoIdRepair();
+  let repaired = 0;
+
+  for (const movie of candidates) {
+    const recovered = extractVideoIdFromPath(movie.sourcePath);
+    if (!recovered) continue;
+    if (isOrganizationSentinel(recovered)) continue;
+    if ((movie.videoId ?? "").trim() === recovered) continue;
+
+    database.updateMovieVideoId(movie.id, recovered);
+    repaired += 1;
+  }
+
+  return repaired;
 }
 
 async function backfillMoviePosters(
@@ -963,7 +1051,7 @@ ipcMain.handle("player:windowAction",playerWindow.windowAction);
     }
   );
 
-      const removeMovieEntries = require("../services/movieRemoval.cjs").createMovieRemover({ database, isGentleUnlocked: () => gentleUnlocked, trash: (file: string) => shell.trashItem(file), deletePermanently: async (file: string) => { await fsp.unlink(file); }, confirm: async (request: { title: string; message: string; detail: string; button: string }) => { const result = await dialog.showMessageBox(mainWindow!, { type: "warning", title: request.title, message: request.message, detail: request.detail, buttons: ["Cancel", request.button], defaultId: 0, cancelId: 0, noLink: true }); return result.response === 1; } });
+      const removeMovieEntries = require("../services/movieRemoval.cjs").createMovieRemover({ database, isGentleUnlocked: () => gentleUnlocked, trash: (file: string) => shell.trashItem(require("../services/longPath.cjs").forFileSystem(file)), deletePermanently: async (file: string) => { await fsp.unlink(require("../services/longPath.cjs").forFileSystem(file)); }, confirm: async (request: { title: string; message: string; detail: string; button: string }) => { const result = await dialog.showMessageBox(mainWindow!, { type: "warning", title: request.title, message: request.message, detail: request.detail, buttons: ["Cancel", request.button], defaultId: 0, cancelId: 0, noLink: true }); return result.response === 1; } });
     ipcMain.handle("movies:remove", async (event, ids: string[], action: "library" | "trash" | "delete-permanently") => { if (event.sender !== mainWindow?.webContents) throw new Error("Unavailable outside the main app."); if (activeScanToken || movieRenamer.isBusy()) throw new Error("Wait for the scan or rename to finish before removing movies."); return removeMovieEntries(ids, action); });
     ipcMain.handle("movies:removeNoPosterNonAv", async (event) => {
       if (event.sender !== mainWindow?.webContents) throw new Error("Unavailable outside the main app.");
@@ -971,6 +1059,18 @@ ipcMain.handle("player:windowAction",playerWindow.windowAction);
       const targets = database.listNoPosterNonAvIds(gentleUnlocked);
       if (targets.length === 0) return { removed: [], failed: [], cancelled: false };
       return removeMovieEntries(targets.map((target) => target.id), "library");
+    });
+    ipcMain.handle("movies:removePortrait", async (event) => {
+      if (event.sender !== mainWindow?.webContents) throw new Error("Unavailable outside the main app.");
+      if (activeScanToken || movieRenamer.isBusy()) throw new Error("Wait for the scan or rename to finish before removing movies.");
+      const found = await require("../services/portraitVideo.cjs").findPortraitMovies({
+        database,
+        probeVideoFile,
+        includeGentle: gentleUnlocked
+      });
+      if (found.ids.length === 0) return { removed: [], failed: [], cancelled: false, ...found };
+      const outcome = await removeMovieEntries(found.ids, "library");
+      return { ...outcome, ...found };
     });
     ipcMain.handle("settings:getFtsHealth", (event) => {
       if (event.sender !== mainWindow?.webContents) throw new Error("Unavailable outside the main app.");
@@ -1075,6 +1175,114 @@ const linkActressMovies = require("../services/actressMovies.cjs").createActress
   });
   ipcMain.handle("movies:listAll", async () => {
     return database.listMovies({ includeGentle: gentleUnlocked, query: "", limit: 99999, offset: 0 });
+  });
+
+  // ── Backup all movies ──────────────────────────────────────────────────────
+  // Copies every catalogued movie (video + sidecars) into one folder. The
+  // Gentle gate is applied here, in the main process, exactly like the other
+  // bulk enumerations: a locked session can only ever back up Normal rows.
+  const backupMayAccess = (id: string): boolean => {
+    const movie = database.getMovie(id);
+    return Boolean(movie) && canAccessMovie(movie!.libraryMode, gentleUnlocked);
+  };
+
+  ipcMain.handle("backup:summary", (_event, movieIds?: string[]): BackupSummary => {
+    const backup = createLibraryBackup({ resolveDatabase: () => database, isGentleUnlocked: () => gentleUnlocked });
+    const ids = Array.isArray(movieIds) && movieIds.length > 0 ? movieIds.filter(backupMayAccess) : undefined;
+    return backup.summary(ids);
+  });
+
+  ipcMain.handle("backup:pickDestination", async (event) => {
+    if (event.sender !== mainWindow?.webContents) throw new Error("Unavailable outside the main app.");
+    const result = await dialog.showOpenDialog(mainWindow!, {
+      title: "Choose a folder for the backup",
+      properties: ["openDirectory", "createDirectory"]
+    });
+    return result.canceled ? null : result.filePaths[0] ?? null;
+  });
+
+  ipcMain.handle("backup:run", async (event, request: BackupRequest): Promise<BackupResult> => {
+    if (event.sender !== mainWindow?.webContents) throw new Error("Unavailable outside the main app.");
+    if (activeBackup) throw new Error("A backup is already running. Wait for it to finish or cancel it first.");
+    if (activeScanToken) throw new Error("Wait for the running scan to finish before backing up.");
+    const requestedIds = (request?.movieIds ?? []).filter(backupMayAccess);
+    if (request?.movieIds && request.movieIds.length > 0 && requestedIds.length === 0) {
+      throw new Error("None of the selected movies can be backed up in this session.");
+    }
+    const backup = createLibraryBackup({
+      resolveDatabase: () => database,
+      isGentleUnlocked: () => gentleUnlocked,
+      onProgress: (progress: BackupProgress) => mainWindow?.webContents.send("backup:progress", progress)
+    });
+    activeBackup = backup;
+    try {
+      return await backup.run({ destination: request?.destination, movieIds: requestedIds.length > 0 ? requestedIds : undefined });
+    } finally {
+      activeBackup = null;
+    }
+  });
+
+  // Catalog-only export: a few MB of JSON instead of many GB of video, for
+  // the case where the catalog itself is what needs a safety net.
+  ipcMain.handle("backup:exportManifest", async (event, request: BackupRequest): Promise<BackupManifestResult> => {
+    if (event.sender !== mainWindow?.webContents) throw new Error("Unavailable outside the main app.");
+    const requestedIds = (request?.movieIds ?? []).filter(backupMayAccess);
+    if (request?.movieIds && request.movieIds.length > 0 && requestedIds.length === 0) {
+      throw new Error("None of the selected movies can be exported in this session.");
+    }
+    const backup = createLibraryBackup({ resolveDatabase: () => database, isGentleUnlocked: () => gentleUnlocked });
+    return backup.writeManifest({ destination: request?.destination, movieIds: requestedIds.length > 0 ? requestedIds : undefined });
+  });
+
+  ipcMain.handle("backup:cancel", () => {
+    activeBackup?.cancel();
+    return { cancelled: activeBackup !== null };
+  });
+
+  // ── Catalog snapshot: the small backup ───────────────────────────────────
+  // Writes one gzip'd JSON file of catalog rows instead of copying media, so
+  // a safety net costs a couple of MB rather than a second copy of the
+  // library. Restore replaces the catalog and rebuilds the search index.
+  const snapshotService = () =>
+    createCatalogSnapshot({
+      resolveDatabase: () => database,
+      isGentleUnlocked: () => gentleUnlocked,
+      // Snapshot rows are raw database rows, so the mode arrives snake_cased.
+      isMovieAllowed: (movie: { library_mode?: string }) =>
+        canAccessMovie((movie.library_mode ?? "normal") as "normal" | "gentle", gentleUnlocked)
+    });
+
+  ipcMain.handle("backup:snapshotWrite", async (event, request: { destination?: string; fileName?: string }): Promise<CatalogSnapshotWriteResult> => {
+    if (event.sender !== mainWindow?.webContents) throw new Error("Unavailable outside the main app.");
+    return snapshotService().write({ destination: request?.destination, fileName: request?.fileName });
+  });
+
+  ipcMain.handle("backup:snapshotList", async (event, folder?: string): Promise<CatalogSnapshotFile[]> => {
+    if (event.sender !== mainWindow?.webContents) throw new Error("Unavailable outside the main app.");
+    if (!folder) return [];
+    return snapshotService().list(folder);
+  });
+
+  ipcMain.handle("backup:snapshotInspect", async (event, file?: string): Promise<CatalogSnapshotInspectResult> => {
+    if (event.sender !== mainWindow?.webContents) throw new Error("Unavailable outside the main app.");
+    return snapshotService().inspect(file);
+  });
+
+  ipcMain.handle("backup:snapshotRestore", async (event, request: { file?: string }): Promise<CatalogSnapshotRestoreResult> => {
+    if (event.sender !== mainWindow?.webContents) throw new Error("Unavailable outside the main app.");
+    if (activeScanToken) throw new Error("Wait for the running scan to finish before restoring a backup.");
+    if (activeBackup) throw new Error("Wait for the running backup to finish before restoring.");
+    return snapshotService().restore({ file: request?.file });
+  });
+
+  ipcMain.handle("backup:pickSnapshotFile", async (event) => {
+    if (event.sender !== mainWindow?.webContents) throw new Error("Unavailable outside the main app.");
+    const result = await dialog.showOpenDialog(mainWindow!, {
+      title: "Choose a catalog snapshot to restore",
+      properties: ["openFile"],
+      filters: [{ name: "Catalog snapshot", extensions: ["gz"] }]
+    });
+    return result.canceled ? null : result.filePaths[0] ?? null;
   });
 
   ipcMain.handle("movies:ensurePosters", async (_event, movieIds: string[]) => {
@@ -1727,6 +1935,19 @@ app.whenReady().then(() => {
   registerHandlers();
   database.resetStaleRunningJobs();
   createWindow();
+  // Repairs stored movie codes without touching the network or the filesystem:
+  // a code can usually be recovered from the path alone, so this runs before
+  // any poster/metadata work and lets the rest of the pipeline use the real ID.
+  setTimeout(() => {
+    try {
+      const repaired = repairMovieVideoIds();
+      if (repaired > 0) {
+        console.info(`[mla] recovered ${repaired} movie code(s) from file paths`);
+      }
+    } catch (error) {
+      console.warn("[mla] video id repair skipped:", error);
+    }
+  }, 300);
   // Automatic conversion/subtitle probing is deliberately deferred until the
   // window is usable, then queued in small batches so a large library does
   // not monopolize startup CPU or flood the processing queue.

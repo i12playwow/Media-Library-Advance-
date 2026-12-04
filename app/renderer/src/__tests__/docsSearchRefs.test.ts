@@ -840,6 +840,54 @@ const SEARCH_WRITE_PATHS: Array<{ method: string; fragments: string[]; exact: st
     ],
   },
   {
+    // The small-backup restore. Its delete is narrowed by `replaceScope` so a
+    // snapshot taken in a locked session (Normal rows only) cannot delete the
+    // Gentle half of the catalog — both delete shapes are pinned here.
+    method: "importSnapshot",
+    fragments: ["DELETE FROM movies WHERE library_mode = 'normal'", "DELETE FROM movies", "INSERT OR REPLACE INTO ${table}"],
+    exact: [
+      "all",
+      "normal",
+      "SELECT name FROM pragma_table_info('movies')",
+      "SELECT name FROM pragma_table_info('subtitles')",
+      ", ",
+      "?",
+      ", ",
+      "normal",
+      "normal",
+      "all",
+      "all",
+      "DELETE FROM subtitles",
+      "DELETE FROM movies",
+      "DELETE FROM actress_photo_gallery",
+      "DELETE FROM actress_photos",
+      "DELETE FROM actress_profiles",
+      "DELETE FROM subtitles WHERE movie_id IN (SELECT id FROM movies WHERE library_mode = 'normal')",
+      "DELETE FROM movies WHERE library_mode = 'normal'",
+      "movies",
+      "subtitles",
+      "actress_photos",
+      "name",
+      "photo_url",
+      "updated_at",
+      "actress_photo_gallery",
+      "id",
+      "name",
+      "photo_url",
+      "sort_order",
+      "created_at",
+      "actress_profiles",
+      "name",
+      "region",
+      "updated_at",
+      "string",
+      "INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)",
+      "SELECT COUNT(*) AS c FROM movies",
+      "SELECT COUNT(*) AS c FROM subtitles",
+      'INSERT OR REPLACE INTO ${table} (${columns.join(", ")}) VALUES (${columns.map(() => "?").join(", ")})',
+    ],
+  },
+  {
     method: "updateMovieMode",
     fragments: ["UPDATE movies SET library_mode = ?, updated_at = ? WHERE id = ?"],
     exact: ["UPDATE movies SET library_mode = ?, updated_at = ? WHERE id = ?"],
@@ -960,6 +1008,81 @@ const literalsOf = (body: string): string[] =>
 // a new or altered literal fails naming the reader.
 const SEARCH_READ_PATHS: Array<{ method: string; fragments: string[]; exact: string[] }> = [
   {
+    // The small-backup restore also reads `movies` (the schema probe, the
+    // scoped delete, and the post-restore count), so it is registered on the
+    // read side too. The delete statements themselves are pinned by the
+    // write-path row above.
+    method: "importSnapshot",
+    // Two FROM-movies shapes live in the body: the scoped delete's subquery
+    // and the post-restore count. The pragma probes are not reads.
+    fragments: [
+      "DELETE FROM subtitles WHERE movie_id IN (SELECT id FROM movies WHERE library_mode = 'normal')",
+      "SELECT COUNT(*) AS c FROM movies",
+    ],
+    exact: [
+      ", ",
+      ", ",
+      "?",
+      "DELETE FROM actress_photo_gallery",
+      "DELETE FROM actress_photos",
+      "DELETE FROM actress_profiles",
+      "DELETE FROM movies",
+      "DELETE FROM movies WHERE library_mode = 'normal'",
+      "DELETE FROM subtitles",
+      "DELETE FROM subtitles WHERE movie_id IN (SELECT id FROM movies WHERE library_mode = 'normal')",
+      'INSERT OR REPLACE INTO ${table} (${columns.join(", ")}) VALUES (${columns.map(() => "?").join(", ")})',
+      "INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)",
+      "SELECT COUNT(*) AS c FROM movies",
+      "SELECT COUNT(*) AS c FROM subtitles",
+      "SELECT name FROM pragma_table_info('movies')",
+      "SELECT name FROM pragma_table_info('subtitles')",
+      "actress_photo_gallery",
+      "actress_photos",
+      "actress_profiles",
+      "all",
+      "all",
+      "all",
+      "created_at",
+      "id",
+      "movies",
+      "name",
+      "name",
+      "name",
+      "normal",
+      "normal",
+      "normal",
+      "photo_url",
+      "photo_url",
+      "region",
+      "sort_order",
+      "string",
+      "subtitles",
+      "updated_at",
+      "updated_at",
+    ],
+  },
+  {
+    // The small-backup export: one full fetch of the catalog plus the
+    // actress and settings tables. It is a snapshot reader, not a search
+    // reader, but it scans `movies` wholesale so it is registered here.
+    method: "exportSnapshot",
+    fragments: ["SELECT * FROM movies"],
+    exact: [
+      "SELECT * FROM movies",
+      "string",
+      "data:",
+      "none",
+      "scan_history",
+      "scan_import_fingerprints_v1",
+      "missing_sweep_history",
+      "SELECT key, value FROM settings",
+      "SELECT * FROM subtitles",
+      "SELECT * FROM actress_photos",
+      "SELECT * FROM actress_photo_gallery",
+      "SELECT * FROM actress_profiles",
+    ],
+  },
+  {
     method: "applySearchClause",
     // The one search clause, shared by listMovies/countMovies/
     // countMoviesByMode via this private helper (the lint's unit scanner
@@ -1063,6 +1186,15 @@ const SEARCH_READ_PATHS: Array<{ method: string; fragments: string[]; exact: str
     method: "getMovieByVideoId",
     fragments: ["SELECT id, title FROM movies WHERE LOWER(video_id) = LOWER(?)"],
     exact: ["SELECT id, title FROM movies WHERE LOWER(video_id) = LOWER(?)"],
+  },
+  {
+    method: "listMoviesNeedingVideoIdRepair",
+    fragments: [
+      "SELECT id, source_path AS sourcePath, title, video_id AS videoId\n         FROM movies\n         WHERE video_id IS NULL",
+    ],
+    exact: [
+      "SELECT id, source_path AS sourcePath, title, video_id AS videoId\n         FROM movies\n         WHERE video_id IS NULL\n            OR TRIM(video_id) = ''\n            OR UPPER(TRIM(video_id)) = 'DVD-ID'\n         LIMIT ?",
+    ],
   },
   {
     method: "listNoPosterNonAvIds",

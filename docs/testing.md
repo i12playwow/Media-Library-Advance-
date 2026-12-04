@@ -251,6 +251,15 @@ JavaScript) and `npm run test:e2e` checks all three. A typo in `--skip` is a
 hard error rather than a silently wider check, and `--quiet` suppresses the
 green banner so a dev restart stays readable.
 
+After the check and Electron rebuild, `npm start` uses `scripts/dev.cjs`
+with `--start` to launch the prebuilt app without starting the compiler or
+Vite. Both desktop launch modes remove inherited `ELECTRON_RUN_AS_NODE`,
+`ELECTRON_NO_ATTACH_CONSOLE`, and `NODE_OPTIONS` from the Electron child's
+environment, keeping the parent and Node build-tool environments unchanged.
+The prebuilt launch also clears `ELECTRON_RENDERER_URL`, while development
+sets it to the local Vite server. This prevents an IDE's Node-mode setting
+from turning Electron into plain Node and breaking the main-process APIs.
+
 The doctor also compares the running Node against `package.json`'s
 `engines.node` and warns — a short block on stderr, exit code untouched —
 when it is outside that range, naming the declared range and pointing at

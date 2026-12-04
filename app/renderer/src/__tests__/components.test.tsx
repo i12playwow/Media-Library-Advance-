@@ -305,8 +305,6 @@ describe("AppTopBar", () => {
         searchInput=""
         onSearchChange={() => {}}
         isScanning={false}
-        onOpenScanOptions={() => {}}
-        onCancelScan={() => {}}
         gentleUnlocked={false}
         scanProgress={null}
         scanStageLabel="Idle"
@@ -315,8 +313,9 @@ describe("AppTopBar", () => {
         processingQueue={{ jobs: [] }}
       />
     );
-    expect(screen.getByText(/gentle off/i)).toBeInTheDocument();
-    expect(screen.getByText(/ctrl\+alt\+d/i)).toBeInTheDocument();
+    const status = screen.getByLabelText("Gentle off");
+    expect(status).toHaveTextContent("off");
+    expect(status).toHaveAttribute("title", "Toggle Gentle mode with Ctrl+Alt+D");
   });
 
   it("shows the gentle status indicator in unlocked state", () => {
@@ -325,8 +324,6 @@ describe("AppTopBar", () => {
         searchInput=""
         onSearchChange={() => {}}
         isScanning={false}
-        onOpenScanOptions={() => {}}
-        onCancelScan={() => {}}
         gentleUnlocked={true}
         scanProgress={null}
         scanStageLabel="Idle"
@@ -335,7 +332,9 @@ describe("AppTopBar", () => {
         processingQueue={{ jobs: [] }}
       />
     );
-    expect(screen.getByText(/gentle on/i)).toBeInTheDocument();
+    const status = screen.getByLabelText("Gentle on");
+    expect(status).toHaveTextContent("on");
+    expect(status).toHaveClass("active");
   });
 });
 
@@ -394,7 +393,7 @@ describe("ContextMenu", () => {
       <ContextMenu
         contextMenu={baseMenu}
         isSelected={false}
-        onClose={noop} onOpenInPlayer={noop} onOpenExternal={noop}
+        onClose={noop} onOpenInPlayer={noop} onOpenExternal={noop} onOpenWithEmby={noop} onOpenWithKodi={noop}
         onShowInFolder={noop} onRefreshPoster={noop} onMove={noop}
         onToggleSelect={noop} onCopyPath={noop}
       />
@@ -407,7 +406,7 @@ describe("ContextMenu", () => {
       <ContextMenu
         contextMenu={baseMenu}
         isSelected={false}
-        onClose={noop} onOpenInPlayer={noop} onOpenExternal={noop}
+        onClose={noop} onOpenInPlayer={noop} onOpenExternal={noop} onOpenWithEmby={noop} onOpenWithKodi={noop}
         onShowInFolder={noop} onRefreshPoster={noop} onMove={noop}
         onToggleSelect={noop} onCopyPath={noop}
         onCopyVideoId={noop}
@@ -421,7 +420,7 @@ describe("ContextMenu", () => {
       <ContextMenu
         contextMenu={baseMenu}
         isSelected={false}
-        onClose={noop} onOpenInPlayer={noop} onOpenExternal={noop}
+        onClose={noop} onOpenInPlayer={noop} onOpenExternal={noop} onOpenWithEmby={noop} onOpenWithKodi={noop}
         onShowInFolder={noop} onRefreshPoster={noop} onMove={noop}
         onToggleSelect={noop} onCopyPath={noop}
       />
@@ -434,7 +433,7 @@ describe("ContextMenu", () => {
       <ContextMenu
         contextMenu={baseMenu}
         isSelected={true}
-        onClose={noop} onOpenInPlayer={noop} onOpenExternal={noop}
+        onClose={noop} onOpenInPlayer={noop} onOpenExternal={noop} onOpenWithEmby={noop} onOpenWithKodi={noop}
         onShowInFolder={noop} onRefreshPoster={noop} onMove={noop}
         onToggleSelect={noop} onCopyPath={noop}
       />
