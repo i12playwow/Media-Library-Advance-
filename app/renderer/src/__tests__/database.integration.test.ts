@@ -68,6 +68,7 @@ describe("DatabaseClient integration", () => {
       });
       client.setMetadataSettings({
         tmdbReadAccessToken: "token",
+        theporndbApiKey: "",
         language: "ja-JP",
         region: "JP",
         autoFetchWebPosters: false,
@@ -89,6 +90,7 @@ describe("DatabaseClient integration", () => {
       });
       expect(client.getMetadataSettings()).toMatchObject({
         tmdbReadAccessToken: "token",
+        theporndbApiKey: "",
         language: "ja-JP",
         region: "JP",
         autoFetchWebPosters: false,
@@ -184,6 +186,7 @@ describe("DatabaseClient integration", () => {
       // Keep the scan offline: no TMDB token, no web posters, local-only profile.
       client.setMetadataSettings({
         tmdbReadAccessToken: "",
+        theporndbApiKey: "",
         language: "en-US",
         region: "US",
         autoFetchWebPosters: false,

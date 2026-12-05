@@ -13,6 +13,7 @@ type DesktopApi = NonNullable<typeof window.desktopApi>;
 
 const defaultMetadataDraft: MetadataSettings = {
   tmdbReadAccessToken: "",
+  theporndbApiKey: "",
   language: "en-US",
   region: "US",
   autoFetchWebPosters: true,
@@ -85,6 +86,7 @@ export function useSettings({ desktopApi, onStateChange, onStatus }: UseSettings
 
     const normalized: MetadataSettings = {
       tmdbReadAccessToken: metadataDraft.tmdbReadAccessToken.trim(),
+      theporndbApiKey: metadataDraft.theporndbApiKey.trim(),
       language: metadataDraft.language.trim() || "en-US",
       region: metadataDraft.region.trim() || "US",
       autoFetchWebPosters: metadataDraft.autoFetchWebPosters,

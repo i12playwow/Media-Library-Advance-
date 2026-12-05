@@ -413,7 +413,8 @@ async function fetchPosterUrlByVideoId(videoId: string): Promise<string | null> 
 }
 
 export async function fetchOnlineMovieMetadataByVideoId(
-  videoId: string
+  videoId: string,
+  settings?: MetadataSettings
 ): Promise<OnlineMovieMetadata | null> {
   for (const candidate of expandVideoIdLookupCandidates(videoId)) {
     const cacheKey = candidate.toUpperCase();
@@ -445,6 +446,30 @@ export async function fetchOnlineMovieMetadataByVideoId(
     onlineMovieMetadataCache.set(cacheKey, javbusMetadata);
     if (javbusMetadata) {
       return javbusMetadata;
+    }
+
+    const javmenuMetadata = await fetchJavMenuMetadata(candidate);
+    onlineMovieMetadataCache.set(cacheKey, javmenuMetadata);
+    if (javmenuMetadata) {
+      return javmenuMetadata;
+    }
+
+    const avwikiMetadata = await fetchAvWikiMetadata(candidate);
+    onlineMovieMetadataCache.set(cacheKey, avwikiMetadata);
+    if (avwikiMetadata) {
+      return avwikiMetadata;
+    }
+
+    const javmodelMetadata = await fetchJavModelMetadata(candidate);
+    onlineMovieMetadataCache.set(cacheKey, javmodelMetadata);
+    if (javmodelMetadata) {
+      return javmodelMetadata;
+    }
+
+    const theporndbMetadata = await fetchThePornDbMetadata(candidate, settings);
+    if (theporndbMetadata) {
+      onlineMovieMetadataCache.set(cacheKey, theporndbMetadata);
+      return theporndbMetadata;
     }
   }
 
@@ -481,7 +506,7 @@ export async function resolveOnlineMovieMetadata(
   const strategyOrder = resolveMetadataStrategyOrder(profile, Boolean(resolvedVideoId));
   for (const strategy of strategyOrder) {
     if (strategy === "javdatabase" && resolvedVideoId) {
-      const javMetadata = await fetchOnlineMovieMetadataByVideoId(resolvedVideoId);
+      const javMetadata = await fetchOnlineMovieMetadataByVideoId(resolvedVideoId, settings);
       if (javMetadata) {
         onlineMovieMetadataCache.set(cacheKey, javMetadata);
         return javMetadata;
@@ -717,49 +742,280 @@ async function fetchActressPhotoFromJavDatabase(name: string): Promise<string | 
   return imgMatch?.[1] ?? null;
 }
 
-// Dedicated fetcher for JAVDB: many catalog pages expose the poster as the
-// document og:image, so this is a direct site-specific source with its own
-// attribution label.
+// JavDB resolves a release code through its search page; /v/<code> is not a
+// valid URL on the live site (it returns Rails 404). Discover the real detail
+// slug first, then read the poster/title/actor links from that page.
+const JAVDB_BASE_URLS = ["https://javdb.com", "https://www.javdb.com"];
+const JAVDB_PAGE_HEADERS: HeadersInit = {
+  Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+  "Accept-Language": "zh-TW,zh;q=0.9,en;q=0.8",
+  "User-Agent":
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36"
+};
+
+function decodeHtmlEntities(value: string): string {
+  return value
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#(?:0?39|x27);/gi, "'")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">");
+}
+
+function javdbDetailLinks(html: string, baseUrl: string): string[] {
+  const links = new Set<string>();
+  for (const match of html.matchAll(/href=["']([^"']*\/v\/[^"'?#]+)(?:\?[^"']*)?["']/gi)) {
+    const href = match[1];
+    if (!href || /\/v\/(?:index|search)$/i.test(href)) continue;
+    try {
+      links.add(new URL(href, baseUrl).toString());
+    } catch {
+      // Ignore malformed hrefs; the search page still has other results.
+    }
+  }
+  return [...links].slice(0, 4);
+}
+
+function javdbDetailFields(html: string): { posterUrl: string | null; title: string | null; actresses: string[] } {
+  const posterUrl =
+    html.match(/<img[^>]+class=["'][^"']*video-cover[^"']*["'][^>]*\bsrc=["']([^"']+)["']/i)?.[1] ??
+    html.match(/<img[^>]+src=["']([^"']+)["'][^>]*class=["'][^"']*video-cover[^"']*["']/i)?.[1] ??
+    null;
+  const title = html.match(/<title>([^<]+)<\/title>/i)?.[1] ?? null;
+  const actresses = [...html.matchAll(/href=["']\/actors\/[^"'\/]+["'][^>]*>([^<]+)</gi)]
+    .map((match) => decodeHtmlEntities(match[1]).trim())
+    .filter(Boolean);
+  return { posterUrl, title, actresses };
+}
+
 async function fetchJavDbMetadata(videoId: string): Promise<OnlineMovieMetadata | null> {
   for (const candidate of expandVideoIdLookupCandidates(videoId)) {
-    const slug = encodeURIComponent(candidate.toLowerCase());
-    const urls = [
-      `https://javdb.com/v/${slug}`,
-      `https://www.javdb.com/v/${slug}`
-    ];
+    const compactCandidate = candidate.toUpperCase().replace(/[^A-Z0-9]/g, "");
+    if (!compactCandidate) continue;
 
-    for (const url of urls) {
+    for (const baseUrl of JAVDB_BASE_URLS) {
       try {
-        const response = await fetch(url, posterRequestOptions({
-          headers: {
-            Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-            "User-Agent":
-              "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36"
-          }
-        }));
-        if (!response.ok) {
-          continue;
+        const searchUrl = `${baseUrl}/search?q=${encodeURIComponent(candidate)}&f=all`;
+        const searchResponse = await fetch(searchUrl, posterRequestOptions({ headers: JAVDB_PAGE_HEADERS }));
+        if (!searchResponse.ok) continue;
+        const searchHtml = await searchResponse.text();
+        const detailLinks = javdbDetailLinks(searchHtml, baseUrl);
+        if (detailLinks.length === 0) continue;
+
+        for (const detailUrl of detailLinks.slice(0, 3)) {
+          const detailResponse = await fetch(detailUrl, posterRequestOptions({ headers: JAVDB_PAGE_HEADERS }));
+          if (!detailResponse.ok) continue;
+          const detailHtml = await detailResponse.text();
+          // Search can return nearby titles; accept only a page that actually
+          // carries the requested release code.
+          const compactHtml = detailHtml.toUpperCase().replace(/[^A-Z0-9]/g, "");
+          if (!compactHtml.includes(compactCandidate)) continue;
+
+          const fields = javdbDetailFields(detailHtml);
+          if (!fields.posterUrl) continue;
+          return {
+            actresses: fields.actresses,
+            modelName: candidate.split("-")[0] ?? null,
+            posterUrl: fields.posterUrl,
+            source: "javdb",
+            resolvedTitle: cleanJavDbTitle(decodeHtmlEntities(fields.title ?? ""), candidate),
+            videoId: candidate
+          };
         }
-        const html = await response.text();
-        const posterMatch = html.match(/property="og:image"\s+content="([^"]+)"/i);
-        if (!posterMatch?.[1]) {
-          continue;
-        }
-        const titleMatch = html.match(/property="og:title"\s+content="([^"]+)"/i) ?? html.match(/<title>([^<]+)<\/title>/i);
-        return {
-          actresses: [],
-          modelName: candidate.split("-")[0] ?? null,
-          posterUrl: posterMatch[1],
-          source: "javdb",
-          resolvedTitle: cleanJavDbTitle(titleMatch?.[1] ?? "", candidate),
-          videoId: candidate
-        };
       } catch (error) {
         reportProviderFailure("javdb", error);
       }
     }
   }
 
+  return null;
+}
+
+function compactReleaseCode(value: string): string {
+  return value.toUpperCase().replace(/[^A-Z0-9]/g, "");
+}
+
+function pageCarriesCode(html: string, candidate: string): boolean {
+  const code = compactReleaseCode(candidate);
+  if (!code) return false;
+  return html.toUpperCase().replace(/[^A-Z0-9]/g, "").includes(code);
+}
+
+interface ThePornDbScene {
+  title?: string;
+  poster?: string;
+  performers?: Array<{ name?: string; parent?: { name?: string } }>;
+  site?: { name?: string };
+}
+
+// Javmenu serves the detail page directly at /<CODE> and exposes og:image /
+// og:title plus /actor/<token> links.
+async function fetchJavMenuMetadata(videoId: string): Promise<OnlineMovieMetadata | null> {
+  for (const candidate of expandVideoIdLookupCandidates(videoId)) {
+    const url = `https://javmenu.com/${encodeURIComponent(candidate)}`;
+    try {
+      const response = await fetch(url, posterRequestOptions({ headers: JAVDB_PAGE_HEADERS }));
+      if (!response.ok) continue;
+      const html = await response.text();
+      if (!pageCarriesCode(html, candidate)) continue;
+      const posterUrl = html.match(/property=["']og:image["']\s+content=["']([^"']+)["']/i)?.[1] ?? null;
+      if (!posterUrl) continue;
+      const title =
+        html.match(/property=["']og:title["']\s+content=["']([^"']+)["']/i)?.[1] ??
+        html.match(/<title>([^<]+)<\/title>/i)?.[1] ??
+        null;
+      const actresses = [...html.matchAll(/href=["'](?:https?:\/\/javmenu\.com)?\/actor\/[^"'\/]+["'][^>]*>([^<]+)</gi)]
+        .map((match) => decodeHtmlEntities(match[1]).trim())
+        .filter(Boolean);
+      return {
+        actresses,
+        modelName: candidate.split("-")[0] ?? null,
+        posterUrl,
+        source: "javmenu",
+        resolvedTitle: cleanJavDbTitle(decodeHtmlEntities(title ?? ""), candidate),
+        videoId: candidate
+      };
+    } catch (error) {
+      reportProviderFailure("javmenu", error);
+    }
+  }
+  return null;
+}
+
+// AV-Wiki is code-addressable at /<lowercase-code>/ but publishes its cover as
+// a DMM image rather than og:image.
+async function fetchAvWikiMetadata(videoId: string): Promise<OnlineMovieMetadata | null> {
+  for (const candidate of expandVideoIdLookupCandidates(videoId)) {
+    const lower = candidate.toLowerCase();
+    for (const slug of [...new Set([lower, lower.replace(/[^a-z0-9]+/g, "")])]) {
+      try {
+        const response = await fetch(`https://av-wiki.net/${slug}/`, posterRequestOptions({ headers: JAVDB_PAGE_HEADERS }));
+        if (!response.ok) continue;
+        const html = await response.text();
+        if (!pageCarriesCode(html, candidate)) continue;
+
+        const imageUrls = [...html.matchAll(/<img[^>]+>/gi)].flatMap((match) => {
+          const tag = match[0];
+          return [
+            tag.match(/\bsrc=["']([^"']+)["']/i)?.[1],
+            tag.match(/\bdata-src=["']([^"']+)["']/i)?.[1]
+          ].filter((value): value is string => Boolean(value));
+        });
+        const dmmImages = imageUrls.filter((url) => /dmm\.co\.jp\/.*(?:pl|ps)\.jpg/i.test(url));
+        const posterUrl = dmmImages.find((url) => /pl\.jpg/i.test(url)) ?? dmmImages[0] ?? null;
+        if (!posterUrl) continue;
+        const title =
+          html.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i)?.[1].replace(/<[^>]+>/g, "") ??
+          html.match(/<title>([^<]+)<\/title>/i)?.[1] ??
+          null;
+        const actresses = [...html.matchAll(/href=["'](?:https?:\/\/av-wiki\.net)?\/av-actress\/[^"'\/]+["'][^>]*>([^<]+)</gi)]
+          .map((match) => decodeHtmlEntities(match[1]).trim())
+          .filter(Boolean);
+        const resolvedTitle = cleanJavDbTitle(decodeHtmlEntities(title ?? ""), candidate)
+          ?.replace(/\s*[|｜]\s*AV女優.*$/i, "")
+          .trim();
+        return {
+          actresses,
+          modelName: candidate.split("-")[0] ?? null,
+          posterUrl,
+          source: "avwiki",
+          resolvedTitle: resolvedTitle || undefined,
+          videoId: candidate
+        };
+      } catch (error) {
+        reportProviderFailure("avwiki", error);
+      }
+    }
+  }
+  return null;
+}
+
+// Javmodel needs a search pass; detail pages live at /hd/<token>/.
+async function fetchJavModelMetadata(videoId: string): Promise<OnlineMovieMetadata | null> {
+  for (const candidate of expandVideoIdLookupCandidates(videoId)) {
+    try {
+      const searchUrl = `https://javmodel.com/jav/search.html?q=${encodeURIComponent(candidate)}`;
+      const searchResponse = await fetch(searchUrl, posterRequestOptions({ headers: JAVDB_PAGE_HEADERS }));
+      if (!searchResponse.ok) continue;
+      const searchHtml = await searchResponse.text();
+      const detailUrls = [...new Set(
+        [...searchHtml.matchAll(/href=["']([^"']*\/hd\/[^"'\/]+\/)[^"']*["']/gi)].map((match) =>
+          new URL(match[1], "https://javmodel.com").toString()
+        )
+      )].slice(0, 5);
+
+      for (const detailUrl of detailUrls) {
+        const detailResponse = await fetch(detailUrl, posterRequestOptions({ headers: JAVDB_PAGE_HEADERS }));
+        if (!detailResponse.ok) continue;
+        const html = await detailResponse.text();
+        if (!pageCarriesCode(html, candidate)) continue;
+        const posterUrl =
+          html.match(/property=["']og:image["']\s+content=["']([^"']+)["']/i)?.[1] ??
+          html.match(/<img[^>]+class=["'][^"']*veryclear[^"']*["'][^>]*\bsrc=["']([^"']+)["']/i)?.[1] ??
+          null;
+        if (!posterUrl) continue;
+        const title =
+          html.match(/property=["']og:title["']\s+content=["']([^"']+)["']/i)?.[1] ??
+          html.match(/<title>([^<]+)<\/title>/i)?.[1] ??
+          html.match(/<img[^>]+class=["'][^"']*veryclear[^"']*["'][^>]*\balt=["']([^"']+)["']/i)?.[1] ??
+          null;
+        return {
+          actresses: [],
+          modelName: candidate.split("-")[0] ?? null,
+          posterUrl,
+          source: "javmodel",
+          resolvedTitle: cleanJavDbTitle(decodeHtmlEntities(title ?? ""), candidate),
+          videoId: candidate
+        };
+      }
+    } catch (error) {
+      reportProviderFailure("javmodel", error);
+    }
+  }
+  return null;
+}
+
+// ThePornDB is key-gated; without a token the provider is simply skipped.
+async function fetchThePornDbMetadata(
+  videoId: string,
+  settings?: MetadataSettings
+): Promise<OnlineMovieMetadata | null> {
+  const token = settings?.theporndbApiKey?.trim();
+  if (!token) return null;
+  for (const candidate of expandVideoIdLookupCandidates(videoId)) {
+    try {
+      const response = await fetch(
+        `https://api.theporndb.net/api/v1/scenes?parse=${encodeURIComponent(candidate)}&limit=5`,
+        posterRequestOptions({
+          headers: {
+            Accept: "application/json",
+            Authorization: `Bearer ${token}`,
+            "User-Agent": "MediaLibrary-Plus"
+          }
+        })
+      );
+      if (!response.ok) continue;
+      const payload = (await response.json()) as { data?: ThePornDbScene[] | ThePornDbScene };
+      const scenes = Array.isArray(payload.data) ? payload.data : payload.data ? [payload.data] : [];
+      for (const scene of scenes) {
+        if (!scene.poster) continue;
+        const actresses = (scene.performers ?? [])
+          .map((performer) => performer.name ?? performer.parent?.name ?? "")
+          .filter(Boolean);
+        return {
+          actresses,
+          modelName: scene.site?.name ?? candidate.split("-")[0] ?? null,
+          posterUrl: scene.poster,
+          source: "theporndb",
+          resolvedTitle: cleanJavDbTitle(scene.title ?? "", candidate),
+          videoId: candidate
+        };
+      }
+    } catch (error) {
+      reportProviderFailure("theporndb", error);
+    }
+  }
   return null;
 }
 
@@ -999,6 +1255,7 @@ function cleanJavDbTitle(documentTitle: string, videoId: string): string | undef
 
   let cleaned = documentTitle
     .replace(/^JavDB\s*[-|]\s*/i, "")
+    .replace(/\s*[|｜-]\s*JavDB\b.*$/i, "")
     .replace(/\s*[-|]\s*JavDB\s*$/i, "")
     .trim();
 

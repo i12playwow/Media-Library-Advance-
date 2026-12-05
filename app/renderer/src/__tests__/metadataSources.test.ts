@@ -41,9 +41,23 @@ function jsonResponse(payload: unknown): TestResponse {
   };
 }
 
+function javdbSearchResponse(code: string, slug = "ABC123"): TestResponse {
+  return httpResponse(200, `<html><a href="/v/${slug}">${code}</a></html>`);
+}
+
+function javdbDetailResponse(code: string, slug = "ABC123"): TestResponse {
+  return httpResponse(
+    200,
+    `<html><title>${code} A Quiet Title | JavDB 成人影片數據庫</title>` +
+      `<img class="video-cover" src="https://pics.example/javdb/${code.toLowerCase()}.jpg">` +
+      `<a href="/actors/A1">Alice</a></html>`
+  );
+}
+
 function makeSettings(overrides: Partial<MetadataSettings> = {}): MetadataSettings {
   return {
     tmdbReadAccessToken: "",
+    theporndbApiKey: "",
     language: "en-US",
     region: "US",
     autoFetchWebPosters: true,
@@ -69,11 +83,11 @@ describe("keyless poster sources", () => {
       if (url.includes("javdatabase.com")) {
         return httpResponse(404, "");
       }
-      if (url.includes("javdb.com")) {
-        return httpResponse(
-          200,
-          '<html><meta property="og:image" content="https://pics.example/javdb/abc-123.jpg"></html>'
-        );
+      if (url.includes("javdb.com/search?")) {
+        return javdbSearchResponse("ABC-123");
+      }
+      if (url.includes("javdb.com/v/")) {
+        return javdbDetailResponse("ABC-123");
       }
       throw new Error(`unexpected fetch ${url}`);
     });
@@ -82,6 +96,8 @@ describe("keyless poster sources", () => {
 
     expect(metadata?.source).toBe("javdb");
     expect(metadata?.posterUrl).toBe("https://pics.example/javdb/abc-123.jpg");
+    expect(metadata?.resolvedTitle).toBe("A Quiet Title");
+    expect(metadata?.actresses).toEqual(["Alice"]);
     expect(fetchMock.mock.calls[0][1]?.signal).toBeDefined();
   });
 
@@ -92,11 +108,11 @@ describe("keyless poster sources", () => {
       if (url.includes("javdatabase.com")) {
         throw new TypeError("network unavailable");
       }
-      if (url.includes("javdb.com")) {
-        return httpResponse(
-          200,
-          '<html><meta property="og:image" content="https://pics.example/javdb/abc-123.jpg"></html>'
-        );
+      if (url.includes("javdb.com/search?")) {
+        return javdbSearchResponse("ABC-123");
+      }
+      if (url.includes("javdb.com/v/")) {
+        return javdbDetailResponse("ABC-123");
       }
       throw new Error(`unexpected fetch ${url}`);
     });
@@ -111,6 +127,130 @@ describe("keyless poster sources", () => {
     } finally {
       warning.mockRestore();
     }
+  });
+
+  it("refuses a JavDB detail page for a different release code", async () => {
+    fetchMock.mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes("javdatabase.com")) {
+        return httpResponse(404, "");
+      }
+      if (url.includes("javdb.com/search?")) {
+        return javdbSearchResponse("SOME-OTHER", "WRONG1");
+      }
+      if (url.includes("javdb.com/v/")) {
+        return javdbDetailResponse("SOME-OTHER", "WRONG1");
+      }
+      if (
+        url.includes("javbus.com") ||
+        url.includes("javmenu.com") ||
+        url.includes("av-wiki.net") ||
+        url.includes("javmodel.com") ||
+        url.includes("theporndb.net")
+      ) {
+        return httpResponse(404, "");
+      }
+      throw new Error(`unexpected fetch ${url}`);
+    });
+
+    const metadata = await metadataService.fetchOnlineMovieMetadataByVideoId("ABC-123");
+
+    expect(metadata).toBeNull();
+  });
+
+  it("falls back to Javmenu when the earlier ID sites miss", async () => {
+    fetchMock.mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes("javmenu.com/ABC-123")) {
+        return httpResponse(
+          200,
+          '<html><meta property="og:image" content="https://pics.example/javmenu/abc-123.jpg">' +
+            '<meta property="og:title" content="ABC-123 A Quiet Title">' +
+            '<a href="/actor/A1">Alice</a></html>'
+        );
+      }
+      return httpResponse(404, "");
+    });
+
+    const metadata = await metadataService.fetchOnlineMovieMetadataByVideoId("ABC-123");
+
+    expect(metadata?.source).toBe("javmenu");
+    expect(metadata?.posterUrl).toBe("https://pics.example/javmenu/abc-123.jpg");
+    expect(metadata?.resolvedTitle).toBe("A Quiet Title");
+    expect(metadata?.actresses).toEqual(["Alice"]);
+  });
+
+  it("falls back to AV-Wiki and reads its DMM cover", async () => {
+    fetchMock.mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes("av-wiki.net/abc-123/")) {
+        return httpResponse(
+          200,
+          '<html><h1>ABC-123 A Quiet Title | AV女優の名前が知りたい</h1>' +
+            '<img src="https://pics.dmm.co.jp/digital/video/abc00123/abc00123pl.jpg"></html>'
+        );
+      }
+      return httpResponse(404, "");
+    });
+
+    const metadata = await metadataService.fetchOnlineMovieMetadataByVideoId("ABC-123");
+
+    expect(metadata?.source).toBe("avwiki");
+    expect(metadata?.posterUrl).toBe("https://pics.dmm.co.jp/digital/video/abc00123/abc00123pl.jpg");
+    expect(metadata?.resolvedTitle).toBe("A Quiet Title");
+  });
+
+  it("falls back to Javmodel through its search page", async () => {
+    fetchMock.mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes("javmodel.com/jav/search.html")) {
+        return httpResponse(200, '<html><a href="/hd/abc123/">result</a></html>');
+      }
+      if (url.includes("javmodel.com/hd/abc123/")) {
+        return httpResponse(
+          200,
+          '<html><meta property="og:image" content="https://pics.example/javmodel/abc123.jpg">' +
+            '<meta property="og:title" content="ABC-123 A Quiet Title"></html>'
+        );
+      }
+      return httpResponse(404, "");
+    });
+
+    const metadata = await metadataService.fetchOnlineMovieMetadataByVideoId("ABC-123");
+
+    expect(metadata?.source).toBe("javmodel");
+    expect(metadata?.posterUrl).toBe("https://pics.example/javmodel/abc123.jpg");
+    expect(metadata?.resolvedTitle).toBe("A Quiet Title");
+  });
+
+  it("uses ThePornDB only when an API token is configured", async () => {
+    fetchMock.mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes("theporndb.net")) {
+        expect(url).toContain("parse=ABC-123");
+        return jsonResponse({
+          data: [
+            {
+              title: "ABC-123 A Quiet Title",
+              poster: "https://pics.example/theporndb/abc.jpg",
+              performers: [{ name: "Alice" }],
+              site: { name: "Studio" }
+            }
+          ]
+        });
+      }
+      return httpResponse(404, "");
+    });
+
+    const metadata = await metadataService.fetchOnlineMovieMetadataByVideoId(
+      "ABC-123",
+      makeSettings({ theporndbApiKey: "token" })
+    );
+
+    expect(metadata?.source).toBe("theporndb");
+    expect(metadata?.posterUrl).toBe("https://pics.example/theporndb/abc.jpg");
+    expect(metadata?.actresses).toEqual(["Alice"]);
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes("theporndb.net"))).toBe(true);
   });
 
   it("prefers javdatabase and never calls javbus when javdatabase hits", async () => {
@@ -152,7 +292,11 @@ describe("keyless poster sources", () => {
       if (
         url.includes("javdatabase.com") ||
         url.includes("javdb.com") ||
-        url.includes("javbus.com")
+        url.includes("javbus.com") ||
+        url.includes("javmenu.com") ||
+        url.includes("av-wiki.net") ||
+        url.includes("javmodel.com") ||
+        url.includes("theporndb.net")
       ) {
         return httpResponse(404, "");
       }

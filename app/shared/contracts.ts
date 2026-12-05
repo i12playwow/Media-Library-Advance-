@@ -318,11 +318,32 @@ export interface BackupManifestResult {
   error: string | null;
 }
 
-export type PosterSource = "none" | "local" | "web" | "javdatabase" | "javbus" | "imdb" | "tmdb" | "javdb";
+export type PosterSource =
+  | "none"
+  | "local"
+  | "web"
+  | "javdatabase"
+  | "javbus"
+  | "javdb"
+  | "javmenu"
+  | "avwiki"
+  | "javmodel"
+  | "theporndb"
+  | "imdb"
+  | "tmdb";
 
 // The specific web sources behind a poster, persisted in poster_source so
 // the UI can attribute each cover to the site that served it.
-export type MetadataSourceKind = "javdatabase" | "javbus" | "imdb" | "tmdb" | "javdb";
+export type MetadataSourceKind =
+  | "javdatabase"
+  | "javbus"
+  | "javdb"
+  | "javmenu"
+  | "avwiki"
+  | "javmodel"
+  | "theporndb"
+  | "imdb"
+  | "tmdb";
 
 export interface LibraryRoots {
   normal: string[];
@@ -481,6 +502,7 @@ export interface ScanProgress {
 
 export interface MetadataSettings {
   tmdbReadAccessToken: string;
+  theporndbApiKey: string;
   language: string;
   region: string;
   autoFetchWebPosters: boolean;

@@ -95,6 +95,7 @@ const DEFAULT_ROOTS: LibraryRoots = {
 
 const DEFAULT_METADATA_SETTINGS: MetadataSettings = {
   tmdbReadAccessToken: "",
+  theporndbApiKey: "",
   language: "en-US",
   region: "US",
   autoFetchWebPosters: true,
@@ -1140,6 +1141,10 @@ export class DatabaseClient {
           typeof parsed.tmdbReadAccessToken === "string"
             ? parsed.tmdbReadAccessToken
             : DEFAULT_METADATA_SETTINGS.tmdbReadAccessToken,
+        theporndbApiKey:
+          typeof parsed.theporndbApiKey === "string"
+            ? parsed.theporndbApiKey
+            : DEFAULT_METADATA_SETTINGS.theporndbApiKey,
         language:
           typeof parsed.language === "string" && parsed.language.trim()
             ? parsed.language

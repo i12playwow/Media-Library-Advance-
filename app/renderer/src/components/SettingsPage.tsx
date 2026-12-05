@@ -261,6 +261,21 @@ export function SettingsPage({
               />
             </label>
             <label className="form-field">
+              <span>{tr("settings.theporndbTokenLabel")}</span>
+              <input
+                className="search-input"
+                onChange={(event) =>
+                  setMetadataDraft((current) => ({
+                    ...current,
+                    theporndbApiKey: event.target.value,
+                  }))
+                }
+                placeholder={tr("settings.theporndbTokenPlaceholder")}
+                type="password"
+                value={metadataDraft.theporndbApiKey}
+              />
+            </label>
+            <label className="form-field">
               <span>{tr("settings.metadataLanguage")}</span>
               <input
                 className="search-input"

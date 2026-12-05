@@ -189,6 +189,10 @@ export function getPosterSourceLabel(source: MovieRecord["posterSource"]): strin
     case "imdb": return "IMDb poster";
     case "tmdb": return "TMDB poster";
     case "javdb": return "JAVDB poster";
+    case "javmenu": return "Javmenu poster";
+    case "avwiki": return "AV-Wiki poster";
+    case "javmodel": return "Javmodel poster";
+    case "theporndb": return "ThePornDB poster";
     default: return "No poster yet";
   }
 }
@@ -202,6 +206,10 @@ export function getPosterSourceBadge(source: string): string | null {
     case "imdb": return "IMDB";
     case "tmdb": return "TMDB";
     case "javdb": return "JAVDB";
+    case "javmenu": return "JAVMENU";
+    case "avwiki": return "AVWIKI";
+    case "javmodel": return "JAVMODEL";
+    case "theporndb": return "TPDB";
     case "web": return "WEB";
     case "local": return null; // local frames are the app's own work — no badge
     default: return null;

@@ -1,5 +1,17 @@
 # Release 2.5.x
 
+## 2.5.2 — metadata sources
+
+Online metadata provider chain is now `javdatabase → javdb → javbus → javmenu → av-wiki → javmodel → ThePornDB (token only) → IMDb → TMDB`.
+
+- **javdb** — the old `javdb.com/v/<CODE>` lookup returned 404 for every code, so it never contributed. It now goes through `search?q=<CODE>`, opens the real `/v/<token>` detail page, confirms the requested code appears on it, then reads poster, title and actresses.
+- **javmenu**, **av-wiki**, **javmodel** — new keyless providers (direct-slug or search-then-detail), reading poster, title and actresses where the site exposes them.
+- **ThePornDB** — optional provider; new *ThePornDB API token* field in Settings → Web posters. Skipped entirely when no token is set.
+- **avmoo.shop** — not added: every path returns a ~1.4 KB JavaScript challenge with no parseable metadata.
+- Title cleanup now strips the `| JavDB 成人影片數據庫` suffix; poster-source badges show the new providers.
+
+Installer: `dist_electron/MediaLibrary-Plus-Setup-2.5.2.exe` — see below for size and SHA-256.
+
 ## 2.5.1 — portrait-video filtering
 
 Scans reject portrait videos by default (`skipPortraitVideos`, toggle in Scan options); "Add files" skips them too. Settings → Library Health has a **Remove portrait videos** action that unimports catalog rows only — no file on disk is touched. Each probe has a 30 s timeout. 374/374 tests (33 files); both tsconfigs clean; ABI gate green.
