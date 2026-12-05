@@ -10,7 +10,7 @@ Online metadata provider chain is now `javdatabase → javdb → javbus → javm
 - **avmoo.shop** — not added: every path returns a ~1.4 KB JavaScript challenge with no parseable metadata.
 - Title cleanup now strips the `| JavDB 成人影片數據庫` suffix; poster-source badges show the new providers.
 
-Installer: `dist_electron/MediaLibrary-Plus-Setup-2.5.2.exe` — see below for size and SHA-256.
+Installer: `dist_electron/MediaLibrary-Plus-Setup-2.5.2.exe` — 225,461,920 bytes, SHA-256 `5c71faf8e4c47843ec248a091f2015ad83150df1abfb7bc5c7bd13827f31ca99`. 379/379 tests (33 files); `tsc` clean; ABI gate green.
 
 ## 2.5.1 — portrait-video filtering
 
