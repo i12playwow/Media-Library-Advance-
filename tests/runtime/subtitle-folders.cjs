@@ -1,10 +1,12 @@
 const { _electron } = require("playwright");
 const assert = require("node:assert/strict");
 const path = require("node:path");
+const fs = require("node:fs");
 
 async function main() {
   const root = path.resolve(process.argv[2] || ".");
   const profile = path.resolve("diagnostics", "subtitle-folders-" + Date.now());
+  fs.mkdirSync(profile, { recursive: true });
   const app = await _electron.launch({
     executablePath: process.env.MLA_TEST_EXECUTABLE || require("electron"),
     args: [root],

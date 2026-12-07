@@ -29,6 +29,7 @@ export function LibraryModeSwitch({ gentleUnlocked }: { gentleUnlocked: boolean 
 
   const normalName = tr('library.normalLibrary');
   const gentleName = gentleUnlocked ? tr('library.gentleLibrary') : tr('library.gentleLocked');
+  const gentleLabel = gentleUnlocked ? `${totals?.byMode?.gentle?.available?.toLocaleString() ?? '—'} ${tr('library.movies')}` : tr('library.locked');
 
   return (
     <div className="library-mode-switch" role="group" aria-label={tr('library.switch')}>
@@ -38,8 +39,14 @@ export function LibraryModeSwitch({ gentleUnlocked }: { gentleUnlocked: boolean 
       </button>
       <button type="button" aria-label={gentleName} aria-pressed={mode === 'gentle'} disabled={!gentleUnlocked} title={gentleUnlocked ? tr('library.browseGentle') : tr('library.unlockGentle')} onClick={() => change('gentle')}>
         <span className="mode-icon mode-icon-gentle" aria-hidden="true" />{tr('library.gentle')}
-        <small>{gentleUnlocked ? `${totals?.byMode?.gentle?.available?.toLocaleString() ?? '—'} ${tr('library.movies')}` : tr('library.locked')}</small>
+        <small>{gentleLabel}</small>
       </button>
+      <div className="library-summary-detail" aria-hidden="true">
+        <span data-count-key="available">{totals?.available?.toLocaleString() ?? '—'}</span>
+        <span data-count-key="missing">{totals?.missing?.toLocaleString() ?? '—'}</span>
+        <span data-count-key="normal">{totals?.byMode?.normal.cataloged?.toLocaleString() ?? '—'}</span>
+        <span data-count-key="gentle">{gentleUnlocked ? (totals?.byMode?.gentle?.cataloged?.toLocaleString() ?? '—') : tr('library.locked')}</span>
+      </div>
     </div>
   );
 }

@@ -50,8 +50,13 @@ function hasJavCode(value) {
   // Caribbeancom long form: CARIB-123456-001
   if (/(?:^|[^A-Z0-9])[A-Z]{2,10}[- ]\d{6}[- ]\d{3}(?:$|[^A-Z0-9])/.test(text)) return true;
 
-  // Classic studio codes: ABP-123, WAAA-1403, MD-0123, SWAG-1234
-  for (const match of text.matchAll(/(?:^|[^A-Z0-9])([A-Z]{2,10})[- ]?(\d{3,7})(?=$|[^A-Z0-9])/g)) {
+  // Standalone numeric codes (FC2 without the prefix): 123456_123, 123456-01
+  if (/(?:^|[^A-Z0-9])\d{6}[- ]\d{2,4}(?:$|[^A-Z0-9])/.test(text)) return true;
+
+  // Classic studio codes: ABP-123, WAAA-1403, MD-0123, SWAG-1234.
+  // Capped at 6 letters so ordinary words like HOLIDAY (7) don't match;
+  // longer Caribbeancom prefixes are handled by their own pattern above.
+  for (const match of text.matchAll(/(?:^|[^A-Z0-9])([A-Z]{2,6})[- ]?(\d{3,7})(?=$|[^A-Z0-9])/g)) {
     if (!EXCLUDED.has(match[1])) return true;
   }
 

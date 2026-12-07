@@ -989,6 +989,9 @@ export function App() {
               onOpenDetails={setDetailMovieId}
               onPlayMovie={handlePlayMovieFromLibrary}
               onRemoveMovies={removeMovies}
+              onSelectMissingPosters={() => void selectMissingPosterTitles()}
+              onRegenerateSelectedPosters={() => void handleRefreshSelectedPosters()}
+              canRegeneratePosters={selectedIds.length > 0}
               PAGE_SIZE={PAGE_SIZE}
               selectedIdSet={selectedIdSet}
               selectedMovieId={selectedMovieId}

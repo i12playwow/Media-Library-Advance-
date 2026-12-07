@@ -1,11 +1,13 @@
 const { _electron } = require("playwright");
 const assert = require("node:assert/strict");
 const fs = require("node:fs/promises");
+const fsSync = require("node:fs");
 const path = require("node:path");
 
 async function main() {
   const root = path.resolve(process.argv[2] || ".");
   const profile = path.join(root, "diagnostics", "movie-rename-" + Date.now());
+  fsSync.mkdirSync(profile, { recursive: true });
   const env = { ...process.env, MLA_USER_DATA_DIR: profile };
   delete env.ELECTRON_RUN_AS_NODE;
   delete env.ELECTRON_NO_ATTACH_CONSOLE;

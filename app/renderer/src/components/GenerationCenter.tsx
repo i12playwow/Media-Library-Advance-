@@ -208,9 +208,27 @@ export function GenerationCenter({
   // ── Library selection ─────────────────────────────────────────────────────
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
 
+  // The shared library list is filtered by the Library page's view mode, so
+  // when Gentle is unlocked we fetch the full allowed list ourselves —
+  // otherwise the Gentle tab would always look empty.
+  const [unlockedMovies, setUnlockedMovies] = useState<MovieRecord[] | null>(null);
+  useEffect(() => {
+    if (!desktopApi) return;
+    if (!gentleUnlocked) {
+      setUnlockedMovies(null);
+      return;
+    }
+    let cancelled = false;
+    desktopApi.listAllMovies().then((rows) => {
+      if (!cancelled) setUnlockedMovies(rows);
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [desktopApi, gentleUnlocked]);
+  const visibleMovies = unlockedMovies ?? movies;
+
   const scopedMovies = useMemo(
-    () => movies.filter((movie) => movie.libraryMode === mode && (mode === "normal" || gentleUnlocked)),
-    [movies, mode, gentleUnlocked]
+    () => visibleMovies.filter((movie) => movie.libraryMode === mode && (mode === "normal" || gentleUnlocked)),
+    [visibleMovies, mode, gentleUnlocked]
   );
 
   const filteredMovies = useMemo(() => {

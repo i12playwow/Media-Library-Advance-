@@ -45,6 +45,12 @@ interface LibraryPageProps {
   /** movie id → cast faces, so each card can show its actress badges. */
   actressIndex?: MovieActressIndex;
   onOpenActress?: (name: string) => void;
+  /** Select all titles without a poster across the whole library. */
+  onSelectMissingPosters?: () => void;
+  /** Regenerate posters for the currently selected titles. */
+  onRegenerateSelectedPosters?: () => void;
+  /** Whether poster regeneration is allowed right now. */
+  canRegeneratePosters?: boolean;
 }
 
 export function LibraryPage({
@@ -74,6 +80,9 @@ export function LibraryPage({
   groupCopies,
   actressIndex,
   onOpenActress,
+  onSelectMissingPosters,
+  onRegenerateSelectedPosters,
+  canRegeneratePosters = false,
 }: LibraryPageProps) {
   const { uiLanguage } = useUiPreferences();
   const tr = (key: string, values?: Record<string, string | number>) => {
@@ -148,6 +157,26 @@ export function LibraryPage({
       <div className="panel">
         <div className="panel-header library-panel-header">
           <LibraryModeSwitch gentleUnlocked={gentleUnlocked} />
+          {onSelectMissingPosters && (
+            <button
+              className="ghost-button"
+              disabled={isScanning}
+              onClick={onSelectMissingPosters}
+              type="button"
+            >
+              {tr("library.selectMissingPosters")}
+            </button>
+          )}
+          {onRegenerateSelectedPosters && (
+            <button
+              className="ghost-button"
+              disabled={isScanning || !canRegeneratePosters}
+              onClick={onRegenerateSelectedPosters}
+              type="button"
+            >
+              {tr("library.regenerateSelectedPosters")}
+            </button>
+          )}
         </div>
 
         <LibraryCounts

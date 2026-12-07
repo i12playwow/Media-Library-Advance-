@@ -31,8 +31,9 @@ function BrowseTabs({
       <button
         aria-selected={view === "library"}
         className={`browse-tab${view === "library" ? " active" : ""}`}
-        onClick={() => onViewChange("library")}
+        onClick={(e) => { onViewChange("library"); (e.currentTarget as HTMLButtonElement).blur(); }}
         role="tab"
+        tabIndex={-1}
         type="button"
       >
         <span aria-hidden="true" className="browse-tab-icon">▦</span>
@@ -42,8 +43,9 @@ function BrowseTabs({
       <button
         aria-selected={view === "actresses"}
         className={`browse-tab${view === "actresses" ? " active" : ""}`}
-        onClick={() => onViewChange("actresses")}
+        onClick={(e) => { onViewChange("actresses"); (e.currentTarget as HTMLButtonElement).blur(); }}
         role="tab"
+        tabIndex={-1}
         type="button"
       >
         <span aria-hidden="true" className="browse-tab-icon">◍</span>

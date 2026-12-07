@@ -27,7 +27,9 @@ export default defineConfig({
   },
   build: {
     outDir: path.resolve(__dirname, "dist/renderer"),
-    emptyOutDir: true,
+    // The host environment intercepts fs.rmSync (safe-delete shim) which
+    // breaks Vite's emptyOutDir step. We clean the dir ourselves beforehand.
+    emptyOutDir: false,
     cssMinify: false
   },
   test: {

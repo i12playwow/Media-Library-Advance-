@@ -143,7 +143,7 @@ export const AppSidebar = memo(function AppSidebar({
 
           <div className="sidebar-footer">
             <p className="status-note">{statusMessage}</p>
-            <div className="sidebar-showcase"><div className="sidebar-showcase-header"><span>{tr("sidebar.movies")}</span><strong>{libraryTotals?.cataloged.toLocaleString() ?? "—"}</strong></div></div>
+            <div className="sidebar-showcase"><div className="sidebar-showcase-header"><span>{tr("sidebar.movies")}</span><strong data-count-key="cataloged">{libraryTotals?.cataloged.toLocaleString() ?? "—"}</strong></div></div>
           </div>
         </div>
       </aside>

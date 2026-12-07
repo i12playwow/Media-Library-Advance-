@@ -1,10 +1,12 @@
 const { _electron } = require("playwright");
 const path = require("node:path");
+const fs = require("node:fs");
 const assert = require("node:assert/strict");
 
 async function main() {
   const root = path.resolve(process.argv[2] || ".");
   const profile = path.join(root, "diagnostics", "poster-actions-" + Date.now());
+  fs.mkdirSync(profile, { recursive: true });
   const env = { ...process.env, MLA_USER_DATA_DIR: profile };
   delete env.ELECTRON_RUN_AS_NODE;
   delete env.ELECTRON_NO_ATTACH_CONSOLE;
@@ -74,9 +76,14 @@ async function main() {
     await page.reload();
     await page.getByRole("button", { name: "Library", exact: true }).click();
     await page.waitForFunction(() => document.querySelectorAll(".movie-grid > article").length === 2);
-    await page.getByRole("button", { name: "Show duplicate copies", exact: true }).click();
+    // The filter dock is a dropdown when no scan panel is present — open it.
+    await page.locator(".browse-filter-trigger").click();
+    await page.locator(".browse-dock-check").waitFor();
+    // "Group duplicate copies" checkbox is checked by default (grouped = 2).
+    // Uncheck to reveal all copies (3).
+    await page.locator(".browse-dock-check input[type=checkbox]").uncheck();
     assert.equal(await page.locator(".movie-grid > article").count(), 3);
-    await page.getByRole("button", { name: "Hide duplicate copies", exact: true }).click();
+    await page.locator(".browse-dock-check input[type=checkbox]").check();
     assert.equal(await page.locator(".movie-grid > article").count(), 2);
 
     await app.evaluate(() => {

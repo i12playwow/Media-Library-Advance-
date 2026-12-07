@@ -57,11 +57,12 @@ export function useLibrary({
   const [actressModeFilter, setActressModeFilter] = useState<"all" | "normal" | "gentle">("all");
   const [actressSortMode, setActressSortMode] = useState<"count" | "studio" | "tag">("count");
   const [actressGridCols, setActressGridCols] = useState(() => {
-    const saved = localStorage.getItem("mla-actress-cols");
+    // localStorage unavailable (tests, privacy mode) — default is fine
+    const saved = typeof localStorage !== "undefined" ? localStorage.getItem("mla-actress-cols") : null;
     return saved ? Math.max(2, Math.min(9, Number(saved))) : 5;
   });
   const [gridColumns, setGridColumns] = useState(() => {
-    const saved = localStorage.getItem("mla-grid-cols");
+    const saved = typeof localStorage !== "undefined" ? localStorage.getItem("mla-grid-cols") : null;
     return saved ? Math.max(3, Math.min(8, Number(saved))) : 4;
   });
 
@@ -314,7 +315,7 @@ export function useLibrary({
   function changeGridColumns(cols: number): void {
     const clamped = Math.max(3, Math.min(8, cols));
     setGridColumns(clamped);
-    localStorage.setItem("mla-grid-cols", String(clamped));
+    try { localStorage.setItem("mla-grid-cols", String(clamped)); } catch { /* localStorage unavailable */ }
   }
 
   function changeSortMode(mode: SortMode): void {
@@ -329,7 +330,7 @@ export function useLibrary({
   function changeActressGridCols(cols: number): void {
     const clamped = Math.max(2, Math.min(9, cols));
     setActressGridCols(clamped);
-    localStorage.setItem("mla-actress-cols", String(clamped));
+    try { localStorage.setItem("mla-actress-cols", String(clamped)); } catch { /* localStorage unavailable */ }
   }
 
   return {
