@@ -31,20 +31,21 @@ function resolveBinary(candidates: Array<string | null | undefined>, fallbackCom
 }
 export function resolveFfmpegPaths(): FfmpegPaths {
   if (cachedFfmpegPaths) return cachedFfmpegPaths;
-  const basePath =
-    process.env.NODE_ENV === "development"
-      ? path.resolve(process.cwd(), "resources/ffmpeg/win32-x64")
-      : path.resolve(process.resourcesPath, "ffmpeg/win32-x64");
+  // Bundled binaries live at resourcesPath/ffmpeg/win32-x64 when packaged
+  // (extraResources), or at <project>/resources/ffmpeg/win32-x64 in dev.
+  // Probe every location rather than branching on NODE_ENV, since runtime
+  // tests launch Electron without NODE_ENV=development set.
+  const bundledDirs = [
+    process.resourcesPath ? path.join(process.resourcesPath, "ffmpeg/win32-x64") : null,
+    path.resolve(__dirname, "../../resources/ffmpeg/win32-x64"),
+    path.resolve(process.cwd(), "resources/ffmpeg/win32-x64")
+  ];
+  const ffmpegCandidates = bundledDirs.map((dir) => dir && path.join(dir, "ffmpeg.exe"));
+  const ffprobeCandidates = bundledDirs.map((dir) => dir && path.join(dir, "ffprobe.exe"));
 
   cachedFfmpegPaths = {
-    ffmpeg: resolveBinary(
-      [path.join(basePath, "ffmpeg.exe"), ffmpegStatic],
-      "ffmpeg"
-    ),
-    ffprobe: resolveBinary(
-      [path.join(basePath, "ffprobe.exe"), ffprobeStatic.path],
-      "ffprobe"
-    )
+    ffmpeg: resolveBinary([...ffmpegCandidates, ffmpegStatic], "ffmpeg"),
+    ffprobe: resolveBinary([...ffprobeCandidates, ffprobeStatic.path], "ffprobe")
   };
   return cachedFfmpegPaths;
 }

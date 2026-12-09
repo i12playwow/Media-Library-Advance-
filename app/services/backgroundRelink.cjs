@@ -17,7 +17,7 @@ async function boundedRead(operation) {
   } finally { clearTimeout(timer); }
 }
 
-async function relinkMissing(database, missing, { roots, excludedPaths, canRun, onChanged }) {
+async function relinkMissing(database, missing, { roots, excludedPaths, canRun, onChanged, onRelinked }) {
   const wanted = new Map();
   for (const movie of missing) {
     const name = filename(movie.sourcePath);
@@ -85,7 +85,10 @@ async function relinkMissing(database, missing, { roots, excludedPaths, canRun, 
     }
     const originalMissing = await boundedRead(fs.stat(movie.sourcePath).then(() => false, error => ['ENOENT', 'ENOTDIR'].includes(error.code)));
     if (!originalMissing || !canRun()) continue;
-    if (database.relinkMissingMovie(movie, { sourcePath, folderPath, verifiedSubtitles })) onChanged();
+    if (database.relinkMissingMovie(movie, { sourcePath, folderPath, verifiedSubtitles })) {
+      onChanged?.();
+      onRelinked?.(movie, sourcePath);
+    }
   }
 }
 

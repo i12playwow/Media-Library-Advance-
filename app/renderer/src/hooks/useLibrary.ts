@@ -27,6 +27,14 @@ function loadSavedSortMode(): SortMode {
 
 const PAGE_SIZE = 200;
 
+function leadActress(movie: MovieRecord): string {
+  return (movie.actresses?.[0] ?? "").trim();
+}
+
+function isUnknownActress(name: string): boolean {
+  return name.length === 0 || /unknown/i.test(name);
+}
+
 interface UseLibraryOptions {
   desktopApi: typeof window.desktopApi | undefined;
   /** Triggers a movie-list re-fetch when the gentle-unlock status changes. */
@@ -79,6 +87,8 @@ export function useLibrary({
   const posterWarmupRef = useRef<Set<string>>(new Set());
   const deferredSearchRef = useRef(deferredSearch);
   deferredSearchRef.current = deferredSearch;
+  const sortModeRef = useRef(sortMode);
+  sortModeRef.current = sortMode;
 
   const libraryRequest = useRef(0);
   const libraryLoading = useRef(false);
@@ -113,6 +123,24 @@ export function useLibrary({
             return (a.year ?? 9999) - (b.year ?? 9999);
           case "newest":
             return (b.year ?? 0) - (a.year ?? 0);
+          case "new-to-old":
+            // Same key as movieOrderBy() in database.ts: the database sorts
+            // before pagination, this only keeps the current page stable.
+            return (b.year ?? -1) - (a.year ?? -1) || a.title.localeCompare(b.title);
+          case "actress-unknown-first": {
+            const aName = leadActress(a);
+            const bName = leadActress(b);
+            const aUnknown = isUnknownActress(aName);
+            const bUnknown = isUnknownActress(bName);
+            if (aUnknown !== bUnknown) return aUnknown ? -1 : 1;
+            return aName.localeCompare(bName, undefined, { sensitivity: "base" }) || a.title.localeCompare(b.title);
+          }
+          case "import-new-to-old":
+            return b.updatedAt.localeCompare(a.updatedAt) || a.title.localeCompare(b.title);
+          case "random":
+            // SQLite already shuffled the full page before LIMIT/OFFSET;
+            // re-sorting it here would destroy that shuffle.
+            return 0;
           default:
             return 0;
         }
@@ -257,7 +285,7 @@ export function useLibrary({
     const offset = append ? libraryOffset.current : 0;
     try {
     const [nextMovies, modeCounts] = await Promise.all([
-      desktopApi.listMovies(query, PAGE_SIZE, offset),
+      desktopApi.listMovies(query, PAGE_SIZE, offset, sortModeRef.current),
       append ? Promise.resolve(null) : desktopApi.countMoviesByMode(query),
     ]);
     if (request === libraryRequest.current) libraryOffset.current = offset + nextMovies.length;
@@ -298,7 +326,8 @@ export function useLibrary({
     const nextMovies = await desktopApi.listMovies(
       deferredSearchRef.current,
       movieIds.length,
-      0
+      0,
+      sortModeRef.current
     );
     startTransition(() => {
       setMovies((current) => {
@@ -320,6 +349,11 @@ export function useLibrary({
 
   function changeSortMode(mode: SortMode): void {
     setSortMode(mode);
+    sortModeRef.current = mode;
+    // Sorting happens in the database before LIMIT/OFFSET, so changing the
+    // order must reload page 1 — keeping the old page would show an arbitrary
+    // slice of the new order.
+    void refreshMovies(deferredSearchRef.current);
     try {
       localStorage.setItem(SORT_MODE_STORAGE_KEY, mode);
     } catch {

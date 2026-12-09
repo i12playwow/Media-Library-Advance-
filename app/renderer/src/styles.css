@@ -347,6 +347,22 @@ code {
   gap: 1.5rem;
   overflow-y: auto;
   align-content: start;
+  position: relative;
+}
+
+/* Electron's hidden title bar is drawn by the OS, but the pixels under it
+   belong to the renderer: without an explicit drag region the top ~40px was
+   dead space and the window could not be grabbed there. This strip is
+   absolutely positioned (out of the grid flow) and scrolls away with the
+   content; once scrolled, the sticky .topbar already owns the top edge. */
+.window-drag-strip {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2.75rem;
+  z-index: 25;
+  -webkit-app-region: drag;
 }
 
 /* Library and Actresses share the browse shell. Give that page the window
@@ -1322,6 +1338,7 @@ code {
   position: relative;
   display: block;
   aspect-ratio: 1 / 1;
+  container-type: inline-size;
   border-radius: 12px;
   overflow: hidden;
   border: 2px solid transparent;
@@ -1342,6 +1359,30 @@ code {
   width: 100%;
   height: 100%;
   position: relative;
+}
+
+/* JavBoss-style count badge: total accessible titles for this actress. */
+.actress-total-badge {
+  position: absolute;
+  top: clamp(0.25rem, 3cqw, 0.45rem);
+  left: clamp(0.25rem, 3cqw, 0.45rem);
+  z-index: 3;
+  padding: clamp(0.12rem, 1.5cqw, 0.2rem) clamp(0.28rem, 3.6cqw, 0.46rem);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.78);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.32);
+  color: #fff;
+  font-size: clamp(0.56rem, 7cqw, 0.72rem);
+  font-weight: 700;
+  line-height: 1.2;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+:root[data-theme="light"] .actress-total-badge {
+  background: rgba(15, 20, 26, 0.82);
+  color: #fff;
 }
 
 .actress-avatar {
@@ -1383,26 +1424,37 @@ code {
   bottom: 0;
   left: 0;
   right: 0;
-  padding: 0.55rem 0.6rem 0.5rem;
-  background: linear-gradient(to top, rgba(0,0,0,0.82) 0%, rgba(0,0,0,0.5) 60%, transparent 100%);
+  padding: clamp(0.32rem, 4cqw, 0.6rem);
+  background: linear-gradient(to top, rgba(0,0,0,0.9) 0%, rgba(0,0,0,0.62) 55%, transparent 100%);
   display: flex;
   flex-direction: column;
-  gap: 0.1rem;
+  gap: clamp(0.06rem, 0.9cqw, 0.14rem);
 }
 
 .actress-name {
-  font-size: 0.78rem;
-  font-weight: 600;
+  font-size: clamp(0.66rem, 8.5cqw, 0.86rem);
+  font-weight: 650;
   line-height: 1.2;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
   color: #fff;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.7);
 }
 
 .actress-count {
   font-size: 0.68rem;
   color: rgba(255,255,255,0.6);
+}
+
+/* JavBoss-like compact card detail line: region · studio · tag. */
+.actress-card-meta {
+  font-size: clamp(0.56rem, 7cqw, 0.7rem);
+  color: rgba(255, 255, 255, 0.82);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.75);
 }
 
 .actress-count-strong {
@@ -1457,6 +1509,26 @@ code {
   display: grid;
   gap: 0.3rem;
   min-width: 0;
+}
+
+.actress-detail-title-row {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.actress-detail-count {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.25rem 0.65rem;
+  border-radius: 999px;
+  background: var(--primary);
+  color: #fff;
+  font-size: 0.78rem;
+  font-weight: 700;
+  white-space: nowrap;
 }
 
 .actress-detail-chips {
@@ -3411,6 +3483,27 @@ kbd {
   color: var(--muted);
 }
 
+.go-to-top {
+  position: fixed;
+  right: 1.25rem;
+  bottom: 1.25rem;
+  z-index: 80;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: var(--shadow);
+  font-size: 1.2rem;
+  cursor: pointer;
+}
+.go-to-top:hover { border-color: var(--secondary); color: var(--secondary); }
+.go-to-top:focus-visible { outline: 2px solid var(--secondary); outline-offset: 2px; }
+
 .movie-count-badge {
   font-size: 0.85rem;
   font-weight: 400;
@@ -3637,6 +3730,9 @@ kbd {
 
 .detached-player .sidebar,.detached-player .sidebar-resize-handle,.detached-player .content>.topbar,.detached-player .panel-layout-reset{display:none!important}.detached-player .content{padding:0;width:100%;max-width:none}.detached-player .player-page{margin:0;width:100%}.detached-player .app-shell{height:100vh}.frameless-player body,.frameless-player #root,.frameless-player .app-shell{background:#000!important}.frameless-player .content{padding:0!important}.frameless-player .player-page{height:100vh!important;min-height:0!important;border:0;border-radius:0;overflow:hidden;background:#000}.player-window-bar{position:absolute;top:0;left:0;right:0;z-index:30;height:34px;min-height:34px;display:flex;align-items:center;justify-content:flex-end;background:linear-gradient(to bottom,rgba(0,0,0,.55),transparent);-webkit-app-region:drag;user-select:none;opacity:0;transition:opacity .2s ease}.player-window-actions{height:100%;display:flex;-webkit-app-region:no-drag}.player-window-actions button{width:46px;border:0;border-radius:0;background:transparent;color:#fff;font-size:17px;line-height:1}.player-window-actions button:hover{background:rgba(255,255,255,.16)}.player-window-actions .player-window-close:hover{background:#c42b1c;color:#fff}.player-page-frameless{position:relative}.player-page-frameless .player-body{position:relative;flex:1;min-height:0}.player-page-frameless .player-video-wrap{min-height:0;position:absolute;inset:0}.player-page-frameless .player-topbar,.player-page-frameless .player-controls{position:absolute;left:0;right:0;z-index:25;opacity:0;pointer-events:none;transition:opacity .2s ease}.player-page-frameless .player-topbar{top:0;border:0;background:linear-gradient(to bottom,rgba(0,0,0,.6),transparent)}.player-page-frameless .player-controls{bottom:0;border:0;border-radius:0;background:linear-gradient(to top,rgba(0,0,0,.78),transparent);overflow:visible}.player-page-frameless:hover .player-window-bar,.player-page-frameless:hover .player-topbar,.player-page-frameless:hover .player-controls,.player-page-frameless:focus-within .player-window-bar,.player-page-frameless:focus-within .player-topbar,.player-page-frameless:focus-within .player-controls{opacity:1;pointer-events:auto}
 .library-mode-switch{display:flex;flex-wrap:wrap;gap:8px;margin:4px 0}.library-mode-switch button{display:flex;align-items:center;gap:8px;padding:6px 10px;border:0;border-radius:9px;background:transparent;color:var(--text);cursor:pointer}.library-mode-switch button[aria-pressed="true"]{border-color:var(--secondary);background:var(--secondary-soft)}.library-mode-switch button:disabled{opacity:.55;cursor:not-allowed}.library-mode-switch small{font-size:11px;color:var(--muted)}.library-mode-switch button:focus-visible{outline:2px solid var(--secondary);outline-offset:2px}.library-summary-detail{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+.library-mode-switch.compact{flex-wrap:nowrap;gap:4px;margin:0}
+.library-mode-switch.compact button{flex:1;justify-content:center;padding:6px 4px;font-size:.76rem}
+.library-mode-switch.compact small{display:none}
 
 /* ── Library drop panel (drag tiles onto actions) ──────────────────────── */
 .drop-panel{position:fixed;z-index:900;width:250px;background:var(--panel);border:1px solid var(--line);border-radius:12px;box-shadow:0 12px 32px rgba(0,0,0,.35);user-select:none}
@@ -3784,6 +3880,160 @@ kbd {
   border-radius: 14px;
   background: var(--panel);
   box-shadow: var(--shadow);
+}
+
+/* JavBoss-style filter bar: active conditions stay visible as chips. */
+.jav-filter-bar {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  height: 40px;
+  flex-wrap: nowrap;
+  min-width: 0;
+  margin-left: auto;
+}
+
+.jav-filter-bar__chips {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: min(28vw, 380px);
+  overflow: hidden;
+}
+
+.jav-filter-bar__empty {
+  color: var(--muted);
+  font-size: 0.78rem;
+  white-space: nowrap;
+}
+
+.jav-filter-bar__controls {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex: 0 0 auto;
+  flex-wrap: nowrap;
+  justify-content: flex-end;
+}
+
+.jav-filter-action,
+.jav-filter-clear {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.4rem 0.7rem;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.85rem;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.jav-filter-action:hover,
+.jav-filter-action.active,
+.jav-filter-clear:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.jav-filter-sort {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  color: var(--muted);
+  font-size: 0.8rem;
+  white-space: nowrap;
+}
+
+.jav-filter-sort .filter-select {
+  max-width: 190px;
+  padding: 0.35rem 0.5rem;
+  font-size: 0.84rem;
+}
+
+.filter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  max-width: 220px;
+  padding: 0.25rem 0.35rem 0.25rem 0.6rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--panel);
+  color: var(--text);
+  font-size: 0.78rem;
+  white-space: nowrap;
+}
+
+.filter-chip__label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.filter-chip__remove {
+  display: inline-grid;
+  place-items: center;
+  width: 17px;
+  height: 17px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--line);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.8rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.jav-filter-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 41;
+  width: 320px;
+  max-height: min(70vh, 480px);
+  overflow: auto;
+  padding: 0.8rem;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--panel);
+  box-shadow: var(--shadow);
+}
+
+.jav-filter-menu__options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin-top: 0.5rem;
+}
+
+.jav-filter-menu__options button {
+  padding: 0.3rem 0.6rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.78rem;
+  cursor: pointer;
+}
+
+.jav-filter-menu__options button:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.jav-filter-menu__empty {
+  color: var(--muted);
+  font-size: 0.82rem;
 }
 
 :root[data-theme="light"] .browse-bar {
@@ -4151,6 +4401,14 @@ kbd {
 
 .movie-icon-tile.selected .movie-icon-poster {
   box-shadow: 0 0 0 2px var(--primary);
+}
+
+/* The checkbox and the hover-only play/expand buttons all sit in the
+   poster's top corners. Keep the checkbox above them: otherwise hovering a
+   tile to select it puts tile-expand over the checkbox and swallows the
+   click, which leaves selection impossible in icon view. */
+.movie-icon-tile .tile-check {
+  z-index: 3;
 }
 
 .movie-icon-tile .tile-play,

@@ -11,6 +11,30 @@ export interface DuplicateResolutionFailure {
   error: string;
 }
 
+export interface CatalogDuplicateGroup {
+  key: string;
+  videoId: string | null;
+  keepId: string;
+  keepPath: string;
+  deletePaths: string[];
+  /** Extra catalog rows pointing at keepPath; their files stay on disk. */
+  samePathIds: string[];
+}
+
+interface CatalogDatabase extends DuplicateResolutionDatabase {
+  listMovies(options: {
+    includeGentle: boolean;
+    query: string;
+    limit: number;
+    offset: number;
+  }): Array<{
+    id: string;
+    sourcePath: string;
+    videoId?: string | null;
+    libraryMode: "normal" | "gentle";
+  }>;
+}
+
 export interface DuplicateResolutionResult {
   deleted: number;
   blocked: number;
@@ -253,4 +277,64 @@ export async function resolveDuplicateGroup({
   }
 
   return result;
+}
+
+/**
+ * Finds duplicate rows already in the catalog, optionally limited to groups
+ * containing one of `affectedIds` (the ids a batch relink/rename just changed).
+ *
+ * The same identity guard used by scan-time duplicates applies here: a video
+ * code is trusted outright, otherwise both filename stems must be meaningful
+ * and equal. Rows that merely share a path are reported in `samePathIds` so
+ * the caller can remove the extra catalog row without unlinking the file that
+ * the kept row still owns.
+ */
+export function findCatalogDuplicateGroups(
+  database: CatalogDatabase,
+  affectedIds: string[] = []
+): CatalogDuplicateGroup[] {
+  const affected = new Set(affectedIds.filter((id) => typeof id === "string" && id));
+  const movies = database
+    .listMovies({ includeGentle: true, query: "", limit: 99_999, offset: 0 })
+    .filter((movie) => movie && typeof movie.id === "string" && typeof movie.sourcePath === "string" && movie.sourcePath);
+
+  const buckets = new Map<string, typeof movies>();
+  for (const movie of movies) {
+    const code = extractVideoId(movie.videoId || "") ?? videoIdOf(movie.sourcePath);
+    const title = code ? null : identityTitle(movie.sourcePath);
+    const key = code ? `id:${code.toLowerCase()}` : title ? `title:${title}` : null;
+    if (!key) continue;
+    const bucket = buckets.get(key) ?? [];
+    bucket.push(movie);
+    buckets.set(key, bucket);
+  }
+
+  const groups: CatalogDuplicateGroup[] = [];
+  for (const [key, bucket] of buckets) {
+    if (bucket.length < 2) continue;
+    if (affected.size && !bucket.some((movie) => affected.has(movie.id))) continue;
+
+    const byPath = new Map<string, (typeof bucket)[number]>();
+    const samePathIds: string[] = [];
+    for (const movie of bucket) {
+      const pathKey = comparisonKey(movie.sourcePath);
+      const first = byPath.get(pathKey);
+      if (first) samePathIds.push(movie.id);
+      else byPath.set(pathKey, movie);
+    }
+    const unique = [...byPath.values()];
+    if (unique.length < 2 && samePathIds.length === 0) continue;
+
+    // When the batch touched one copy, keep an untouched one if possible.
+    const preferred = unique.find((movie) => !affected.has(movie.id)) ?? unique[0];
+    groups.push({
+      key,
+      videoId: extractVideoId(preferred.videoId || "") ?? videoIdOf(preferred.sourcePath),
+      keepId: preferred.id,
+      keepPath: preferred.sourcePath,
+      deletePaths: unique.filter((movie) => movie !== preferred).map((movie) => movie.sourcePath),
+      samePathIds: samePathIds.filter((id) => id !== preferred.id)
+    });
+  }
+  return groups;
 }

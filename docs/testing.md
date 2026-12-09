@@ -79,10 +79,12 @@ you never juggle it by hand:
 | `verify:abi` | `scripts/abi-check.cjs` | the Node-mode gate (pure — see rule 3) |
 | `verify:abi:electron` | `scripts/abi-check.cjs --electron` | the Electron-mode gate (live proof — see rule 4) |
 | `diagnose:abi` | `scripts/diagnose-abi.cjs` | report the current state; with `--fix`, heal to Node-ABI |
+| `ensure:abi` | `scripts/ensure-electron-abi.cjs` | `dev`'s preflight: probe the binding in a child, rebuild for Electron **only** when it is not already Electron-ABI |
+| `pretest` (guard) | `scripts/guard-dev-not-running.cjs` | the dev-server advisory (rule 3b): reports dev vs unit ABI conflict, never heals, exits 0 |
 
 Shared state helpers (the FTS5 proof, ABI probing, npm runner) live in
 `scripts/lib/abi-state.cjs`; no script in the dance ever mutates the binding
-except the two `rebuild:*` scripts and `diagnose --fix`.
+except the two `rebuild:*` scripts, `diagnose --fix`, and `ensure:abi`.
 
 ## The rules
 
@@ -104,15 +106,41 @@ enforcer).
 rebuilds, never touches the binding — on a mismatch it prints the offending
 `NODE_MODULE_VERSION`s and exits 1, expecting the running Node's own
 `NODE_MODULE_VERSION` (never Electron's) and naming the healing command. It
-runs the setup doctor's `--check` first (see [Setup doctor](#setup-doctor)),
+opens with the dev guard (`scripts/guard-dev-not-running.cjs`, see rule 3b),
+then runs the setup doctor's `--check` (see [Setup doctor](#setup-doctor)),
 which is pure in the same sense: it reports a stripped tree, it never repairs
 one. `pretest:e2e`
 **self-heals**: after the same check it runs `rebuild:electron`, then the
-Electron-mode gate. The asymmetry is
-deliberate: unit tests should surface a machine problem instead of silently
-repairing it, while the e2e flow is allowed to spend the rebuild time because
-it always needs the Electron ABI. Drill legs 4/5 vs 6 prove both behaviors on
-the identical broken state.
+Electron-mode gate. `predev` self-heals too, on the same grounds — `npm run dev`
+launches Electron, so it can never run on the Node ABI — but it heals
+**conditionally**: `scripts/ensure-electron-abi.cjs` probes the binding first
+and only runs `rebuild:electron` when the state is not already Electron-ABI, so
+a correct tree pays one fast probe instead of a rebuild on every restart. The
+asymmetry is deliberate: unit tests should surface a machine problem instead of
+silently repairing it, while the Electron-facing flows are allowed to spend the
+rebuild time because they always need the Electron ABI. Drill legs 4/5 vs 6
+prove both behaviors on the identical broken state.
+
+**Rule 3b — A running dev server is named, not killed.** `npm run dev` holds
+the Electron ABI while the unit suite needs the Node ABI, and the physical
+`better_sqlite3.node` cannot be both — with dev up, a *correctly gated* suite
+still dies inside every database-touching test on `NODE_MODULE_VERSION`, and
+the ABI gate cannot explain it because the gate itself is green.
+`pretest` therefore leads with `scripts/guard-dev-not-running.cjs`
+(`scripts/lib/dev-state.cjs` does the detection: a 127.0.0.1:5173 port probe
+plus a Win32_Process scan for node/electron processes whose command line
+names this repo). The guard is **advisory by design**: it prints the conflict,
+the two commands that resolve it (`npm run rebuild:node && npm test` after
+closing dev, or `npm run ensure:abi` to return the tree to dev), and exits 0 —
+it never kills dev, never rebuilds, and never blocks the suite on a machine it
+cannot inspect. `--strict` (not wired anywhere) makes the advisory fatal.
+Drift class 2 pins the guard's position ahead of the ABI gate.
+
+That probe runs in a **child process**, not in `ensure:abi` itself: a real
+`require()` of `better_sqlite3.node` maps the file for the lifetime of the
+process, and on Windows the rebuild that follows then cannot replace it. Same
+hazard, same fix as the drill's post-rebuild verdicts (see the drill section
+below).
 
 **Rule 4 — The Electron-mode gate proves the binding live when it can.**
 `verify:abi:electron` spawns the real Electron binary with

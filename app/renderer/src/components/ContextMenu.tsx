@@ -33,6 +33,7 @@ interface ContextMenuProps {
   selectedCount?: number;
   onCopyVideoId?: () => void;
   onEditDisplayName?: () => void;
+  onTrimMovie?: () => void;
 }
 
 export function ContextMenu({
@@ -58,6 +59,7 @@ export function ContextMenu({
   selectedCount,
   onCopyVideoId,
   onEditDisplayName,
+  onTrimMovie,
 }: ContextMenuProps) {
   const { movie, x, y } = contextMenu;
   const { titleLanguage, uiLanguage } = useUiPreferences();
@@ -130,6 +132,7 @@ export function ContextMenu({
           </button>
         </li>
         <li className="ctx-sep" />
+        {onTrimMovie && <li><button className="ctx-item" type="button" onClick={onTrimMovie}>{tr("context.trimMovie")}</button></li>}
         <li>
           <button className="ctx-item" onClick={onMove} type="button">
             {tr(movie.libraryMode === "normal" ? "context.moveGentle" : "context.moveNormal")}

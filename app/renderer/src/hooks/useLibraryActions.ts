@@ -93,11 +93,21 @@ export function useLibraryActions({
     try {
       const all = await desktopApi.listAllMovies();
       if (request !== selectionRequest.current) return;
-      const missingIds = all.filter((movie) => !movie.posterUrl).map((movie) => movie.id);
+      // A missing source file is still a catalog row with no poster. Filtering
+      // those rows out made "Select missing posters" report "Every title already
+      // has a poster" for libraries whose un-postered entries are all archived
+      // (source_missing = 1). Select every posterless row; regeneration will
+      // still skip unavailable files, but the user can now see and act on them.
+      const posterless = all.filter((movie) => !movie.posterUrl);
+      const missingIds = posterless.map((movie) => movie.id);
+      const unavailableCount = posterless.filter((movie) => movie.sourceMissing).length;
       setSelectedIds(missingIds);
       setStatusMessage(
         missingIds.length > 0
-          ? `${missingIds.length} title${missingIds.length === 1 ? "" : "s"} without posters selected across the library.`
+          ? `${missingIds.length} title${missingIds.length === 1 ? "" : "s"} without posters selected across the library.` +
+            (unavailableCount > 0
+              ? ` ${unavailableCount} of them ${unavailableCount === 1 ? "has" : "have"} a missing source file.`
+              : "")
           : "Every title already has a poster."
       );
     } catch (error) {

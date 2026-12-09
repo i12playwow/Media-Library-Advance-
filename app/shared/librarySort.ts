@@ -9,7 +9,11 @@ export type SortMode =
   | "actress-age"
   | "recent-add"
   | "oldest"
-  | "newest";
+  | "newest"
+  | "new-to-old"
+  | "actress-unknown-first"
+  | "import-new-to-old"
+  | "random";
 
 export const SORT_MODES: SortMode[] = [
   "actress",
@@ -21,6 +25,13 @@ export const SORT_MODES: SortMode[] = [
   "recent-add",
   "oldest",
   "newest",
+  // Explicit forms requested for the paged library grid. Unlike the older
+  // entries these are also applied by the database before pagination, so
+  // "newest" means newest in the whole library, not just on this page.
+  "new-to-old",
+  "actress-unknown-first",
+  "import-new-to-old",
+  "random",
 ];
 
 export const SORT_LABELS: Record<SortMode, string> = {
@@ -33,6 +44,10 @@ export const SORT_LABELS: Record<SortMode, string> = {
   "recent-add": "Recent Add",
   oldest: "Oldest",
   newest: "Newest",
+  "new-to-old": "New → old",
+  "actress-unknown-first": "Actress (unknown first)",
+  "import-new-to-old": "Import date (new → old)",
+  random: "Random",
 };
 
 /** Catalogue key per sort order, so the dock label follows the UI language
@@ -47,4 +62,8 @@ export const SORT_LABEL_KEYS: Record<SortMode, string> = {
   "recent-add": "sort.recentAdd",
   oldest: "sort.oldest",
   newest: "sort.newest",
+  "new-to-old": "sort.newToOld",
+  "actress-unknown-first": "sort.actressUnknownFirst",
+  "import-new-to-old": "sort.importNewToOld",
+  random: "sort.random",
 };

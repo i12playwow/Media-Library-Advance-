@@ -23,6 +23,10 @@ export function usePlayer({ desktopApi, movies, allMoviesPool, onSubtitleInstall
   const audioContextRef = useRef<AudioContext | null>(null);
   const gainNodeRef = useRef<GainNode | null>(null);
   const mediaSourceRef = useRef<MediaElementAudioSourceNode | null>(null);
+  // The element mediaSourceRef claims. Refuse to reuse a graph whose element
+  // has since been replaced by a remount: the new <video> would render the
+  // picture while the old, detached one stayed the only audio path.
+  const claimedVideoRef = useRef<HTMLVideoElement | null>(null);
   const playerContainerRef = useRef<HTMLDivElement>(null);
   const playerConfigRef = useRef<HTMLDivElement>(null);
   const positionMemoryRef = useRef<Map<string, number>>(new Map());
@@ -130,25 +134,81 @@ export function usePlayer({ desktopApi, movies, allMoviesPool, onSubtitleInstall
   }, [playerSubTrackUrl]);
 
   // Route playback through Web Audio so volume can be amplified above 100%.
+  //
+  // This is only safe while the media element is same-origin (or CORS-clean):
+  // createMediaElementSource() on a tainted element detaches the element from
+  // its native output and feeds a silent graph instead. main.ts's `mla-media`
+  // handler now sends Access-Control-Allow-Origin for exactly this reason, but
+  // a failed graph must never leave the player mute, so every step is proved
+  // before the element is claimed.
   useEffect(() => {
     const video = videoRef.current;
     if (!video) return;
-    try {
-      if (!audioContextRef.current) audioContextRef.current = new AudioContext();
-      if (!mediaSourceRef.current) {
-        mediaSourceRef.current = audioContextRef.current.createMediaElementSource(video);
-        gainNodeRef.current = audioContextRef.current.createGain();
-        mediaSourceRef.current.connect(gainNodeRef.current);
-        gainNodeRef.current.connect(audioContextRef.current.destination);
-      }
-      if (audioContextRef.current.state === "suspended") void audioContextRef.current.resume();
-      if (gainNodeRef.current) gainNodeRef.current.gain.value = playerMuted ? 0 : Math.max(0, Math.min(3, playerVolume));
-      video.volume = 1;
-      video.muted = false;
-    } catch {
-      // Fall back to the media element's native 0–100% volume if Web Audio is unavailable.
+    // The element this graph owns. A ref that survives a remount would point
+    // at a detached <video> that no longer produces sound.
+    if (mediaSourceRef.current && claimedVideoRef.current !== video) {
+      try {
+        mediaSourceRef.current.disconnect();
+        gainNodeRef.current?.disconnect();
+      } catch { /* already disconnected */ }
+      mediaSourceRef.current = null;
+      gainNodeRef.current = null;
+      claimedVideoRef.current = null;
+    }
+    const applyNativeVolume = () => {
+      // Only meaningful when Web Audio did NOT claim the element: after
+      // createMediaElementSource() succeeds, video.volume is inert.
       video.volume = Math.max(0, Math.min(1, playerVolume));
       video.muted = playerMuted;
+    };
+    try {
+      const AudioCtor: typeof AudioContext | undefined =
+        window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!AudioCtor) throw new Error("Web Audio unavailable");
+
+      if (!audioContextRef.current) audioContextRef.current = new AudioCtor();
+      const ctx = audioContextRef.current;
+
+      if (!mediaSourceRef.current) {
+        const source = ctx.createMediaElementSource(video);
+        const gain = ctx.createGain();
+        source.connect(gain);
+        gain.connect(ctx.destination);
+        mediaSourceRef.current = source;
+        gainNodeRef.current = gain;
+        claimedVideoRef.current = video;
+      }
+      if (ctx.state === "suspended") void ctx.resume();
+      if (gainNodeRef.current) {
+        // The extra headroom only exists above 100%. Near unity the element's
+        // own resampling is cleaner than a flat digital multiply, and two
+        // slightly different gains on the same signal produce beating
+        // artifacts, so a graph that adds nothing must not be in the path.
+        if (playerVolume > 1) {
+          gainNodeRef.current.gain.value = playerMuted ? 0 : Math.min(3, playerVolume);
+          video.volume = 1;
+          video.muted = false;
+        } else {
+          gainNodeRef.current.gain.value = 1;
+          video.volume = Math.max(0, Math.min(1, playerVolume));
+          video.muted = playerMuted;
+        }
+      }
+    } catch {
+      // Graph refused (no Web Audio, or a tainted cross-origin element).
+      // Disconnecting is all that can be done here: the spec has no way to
+      // give a claimed element back to its native output, so be honest —
+      // the element stays detached and this fallback is best effort.
+      try {
+        mediaSourceRef.current?.disconnect();
+        gainNodeRef.current?.disconnect();
+      } catch { /* already disconnected */ }
+      mediaSourceRef.current = null;
+      gainNodeRef.current = null;
+      claimedVideoRef.current = null;
+      void audioContextRef.current?.close().catch(() => {});
+      audioContextRef.current = null;
+      applyNativeVolume();
     }
   }, [playerVolume, playerMuted, playerFileUrl]);
 
@@ -158,6 +218,7 @@ export function usePlayer({ desktopApi, movies, allMoviesPool, onSubtitleInstall
     void audioContextRef.current?.close();
     mediaSourceRef.current = null;
     gainNodeRef.current = null;
+    claimedVideoRef.current = null;
     audioContextRef.current = null;
   }, []);
 

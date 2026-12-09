@@ -18,6 +18,7 @@ import type {
   UiLanguage
 } from "../shared/contracts";
 import { DEFAULT_ORGANIZATION_SETTINGS } from "../shared/organizationTemplates";
+import type { SortMode } from "../shared/librarySort";
 import { DEFAULT_MOVIE_LABEL_FIELDS, normalizeMovieLabelFields, type MovieLabelField } from "../shared/movieLabels";
 
 interface MovieRow {
@@ -141,6 +142,53 @@ export interface FtsHealth {
 // case-insensitive substring search — the same semantics the LIKE path has.
 function ftsPhraseQuery(query: string): string {
   return `"${query.replace(/"/g, '""')}"`;
+}
+
+/**
+ * ORDER BY for a library sort mode. The renderer applies the same keys to the
+ * page it already holds, but the database must sort BEFORE LIMIT/OFFSET —
+ * otherwise "newest" only means newest on the current 200-row page.
+ *
+ * The sort mode is an internal enum from the renderer, never free-form user
+ * SQL: anything not explicitly listed here falls back to the historical
+ * updated_at order.
+ */
+function movieOrderBy(sortMode?: SortMode): string {
+  const firstActress = "json_extract(actresses_json, '$[0]')";
+  const unknownActress =
+    `${firstActress} IS NULL OR TRIM(${firstActress}) = '' OR LOWER(${firstActress}) LIKE '%unknown%'`;
+  switch (sortMode) {
+    case "new-to-old":
+      // Release year, newest first. NULL years go last in SQLite DESC.
+      return "year DESC, title ASC";
+    case "actress-unknown-first":
+      // Empty / "Unknown Actress" rows lead the list, then A-Z by actress.
+      return `CASE WHEN ${unknownActress} THEN 0 ELSE 1 END ASC, ${firstActress} COLLATE NOCASE ASC, title ASC`;
+    case "import-new-to-old":
+      // updated_at is the catalog record's import/last-import timestamp;
+      // there is no separate imported_at column in this schema.
+      return "updated_at DESC, title ASC";
+    case "import-date":
+      return "updated_at ASC, title ASC";
+    case "recent-add":
+      return "updated_at DESC, title ASC";
+    case "actress":
+      return `${firstActress} COLLATE NOCASE ASC, title ASC`;
+    case "actress-age":
+      return `${firstActress} COLLATE NOCASE DESC, title ASC`;
+    case "dvd-id":
+      return "video_id COLLATE NOCASE ASC, title ASC";
+    case "oldest":
+      return "year ASC, title ASC";
+    case "newest":
+      return "year DESC, title ASC";
+    case "random":
+      // JavBoss-style shuffle. Applied by SQLite before LIMIT/OFFSET so every
+      // page is drawn from the whole library, not just the first page.
+      return "RANDOM()";
+    default:
+      return "updated_at DESC, title ASC";
+  }
 }
 
 export class DatabaseClient {
@@ -343,6 +391,7 @@ export class DatabaseClient {
     query?: string;
     limit?: number;
     offset?: number;
+    sortMode?: SortMode;
   }): MovieRecord[] {
     const clauses: string[] = ["source_missing = 0"];
     const params: (string | number)[] = [];
@@ -364,7 +413,7 @@ export class DatabaseClient {
     const sql = [
       "SELECT * FROM movies",
       `WHERE ${clauses.join(" AND ")}`,
-      "ORDER BY updated_at DESC, title ASC",
+      `ORDER BY ${movieOrderBy(options?.sortMode)}`,
       "LIMIT ? OFFSET ?"
     ]
       .join(" ");

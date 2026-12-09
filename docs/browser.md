@@ -57,6 +57,19 @@ idempotent per session, which is how private tabs get the same protection. `shou
 `upgradeConnection` rewrites `http://` to `https://` except for `localhost`, `127.0.0.1` and `*.local`. It is
 applied on navigation only when `upgradeToHttps` is on.
 
+## Cloudflare challenges
+
+Cloudflare checks that `navigator.userAgentData` agrees with the `Sec-CH-UA*` request headers. Electron
+advertises an `Electron` brand by default, so a challenge can loop forever, reloading with a fresh
+`__cf_chl_rt_tk` token. Page views therefore run `dist/services/webPagePreload.cjs`, which exposes a
+Chrome-shaped UAData object before site scripts execute, and the browser session sends matching client
+hints. No IPC bridge is exposed to page webContents.
+
+Challenge URLs are stripped of `__cf_chl_rt_tk` before being shown in the address bar or recorded in
+history, and "Just a moment..." / "Attention Required!" titles are never recorded as visits. Four
+challenge attempts within a minute stop the tab and show a notice. Sites that still refuse an embedded
+browser can be opened with the menu's **Open in system browser** action.
+
 ## Validation
 
 - `tests/shields.test.cjs` — categories, level gating, per-switch behaviour, `upgradeConnection`, counting

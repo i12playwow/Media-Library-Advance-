@@ -81,7 +81,7 @@ and how it relates to search.
 | Method | Statement | Reads the search columns? | Notes |
 |---|---|---|---|
 | `applySearchClause` | the FTS MATCH subquery or the five-column `LIKE` clause | all five | the shared clause builder for the three hot paths below; a registered unit of its own so the lint can pin both branches |
-| `listMovies` | `SELECT * FROM movies` + `source_missing = 0` + the shared search clause + `ORDER BY updated_at DESC, title ASC` + `LIMIT ? OFFSET ?` | all five | the library grid's entry point; filters on `library_mode` unless `includeGentle`, and pages in SQL so one screen never loads the whole library |
+| `listMovies` | `SELECT * FROM movies` + `source_missing = 0` + the shared search clause + `ORDER BY ${movieOrderBy(options?.sortMode)}` + `LIMIT ? OFFSET ?` | all five | the library grid's entry point; filters on `library_mode` unless `includeGentle`, pages in SQL so one screen never loads the whole library, and sorts through `movieOrderBy` — the shared ORDER BY for the library's sort modes (default keeps the historical `updated_at DESC, title ASC`) |
 | `countMovies` | `SELECT COUNT(*) AS total FROM movies` + `source_missing = 0` + the shared search clause | all five | the same filter family for counts; an aggregate, so the sidebar never materializes rows just to count them |
 | `countMoviesByMode` | `SELECT library_mode, COUNT(*) AS count FROM movies` + `source_missing = 0` + the shared search clause, `GROUP BY library_mode` | all five | one grouped scan reports the whole `total`/`normal`/`gentle` split for the sidebar's library snapshot; its `total` equals `countMovies` for the same options |
 | `getMovie` | `SELECT * FROM movies WHERE id = ?` | none by clause | single-row detail lookup |

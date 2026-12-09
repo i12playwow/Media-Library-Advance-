@@ -1,5 +1,6 @@
 import React from "react";
 import { PageSlot } from "./PageSlot";
+import { GoToTopButton } from "./GoToTopButton";
 import { t } from "../../../shared/uiStrings";
 import { useUiPreferences } from "../hooks/useUiPreferences";
 
@@ -91,6 +92,7 @@ export function BrowsePanel({
             </PageSlot>
           </div>
         </div>
+        <GoToTopButton />
       </section>
     </PageSlot>
   );

@@ -7,6 +7,7 @@ import { distinctPosterMovies } from "../distinctPosterMovies";
 import { MovieTile } from "./MovieTile";
 import { MovieIconTile } from "./MovieIconTile";
 import { LibraryDropPanel } from "./LibraryDropPanel";
+import { BatchRejectRenameDialog } from "./BatchRejectRenameDialog";
 import { facesForMovie, type MovieActressIndex } from "../hooks/useMovieActressIndex";
 import type { BrowseDensity } from "./BrowseDock";
 import { t } from "../../../shared/uiStrings";
@@ -51,6 +52,12 @@ interface LibraryPageProps {
   onRegenerateSelectedPosters?: () => void;
   /** Whether poster regeneration is allowed right now. */
   canRegeneratePosters?: boolean;
+  /** Relink selected missing movies, then auto-resolve affected duplicates. */
+  onBatchRelink?: (ids: string[]) => Promise<void>;
+  /** Reject selected movies, then auto-resolve affected duplicates. */
+  onBatchReject?: (ids: string[]) => Promise<void>;
+  /** JAV-rename selected movies, then auto-resolve duplicates. */
+  onBatchRename?: (ids: string[]) => Promise<void>;
 }
 
 export function LibraryPage({
@@ -83,6 +90,9 @@ export function LibraryPage({
   onSelectMissingPosters,
   onRegenerateSelectedPosters,
   canRegeneratePosters = false,
+  onBatchRelink,
+  onBatchReject,
+  onBatchRename,
 }: LibraryPageProps) {
   const { uiLanguage } = useUiPreferences();
   const tr = (key: string, values?: Record<string, string | number>) => {
@@ -117,6 +127,15 @@ export function LibraryPage({
 
   const [loadingMore, setLoadingMore] = useState(false);
   const [loadError, setLoadError] = useState(false);
+  const [batchBusy, setBatchBusy] = useState(false);
+  const [rejectRenameOpen, setRejectRenameOpen] = useState(false);
+
+  async function runBatch(action: (() => Promise<void> | void) | undefined) {
+    if (!action || batchBusy) return;
+    setBatchBusy(true);
+    try { await action(); }
+    finally { setBatchBusy(false); }
+  }
   async function loadNextPage() {
     if (loadingMoreRef.current) return;
     loadingMoreRef.current = true;
@@ -254,6 +273,27 @@ export function LibraryPage({
         {selectedIdSet.size > 0 && (
           <div className="library-selection-bar" role="group" aria-label={tr("library.selectionActions")}>
             <span className="library-selection-count">{tr("library.selected", { count: selectedIdSet.size })}</span>
+            {onBatchRelink && (
+              <button
+                className="ghost-button"
+                disabled={isScanning || batchBusy}
+                onClick={() => void runBatch(() => onBatchRelink(selectedIds))}
+                title={tr("library.batchRelinkHelp")}
+                type="button"
+              >
+                {tr("library.batchRelink")}
+              </button>
+            )}
+            {(onBatchRename || onBatchReject || onRemoveMovies) && (
+              <button
+                className="ghost-button"
+                disabled={isScanning || batchBusy}
+                onClick={() => setRejectRenameOpen(true)}
+                type="button"
+              >
+                {tr("library.batchRejectRename")}
+              </button>
+            )}
             {onRemoveMovies && (
               <>
                 <button className="ghost-button danger" type="button" disabled={isScanning} onClick={() => void onRemoveMovies([...selectedIdSet], "library")}>{tr("library.removeSelected")}</button>
@@ -285,6 +325,24 @@ export function LibraryPage({
               {tr("library.moveGentle")}
             </button>
           </div>
+        )}
+
+        {rejectRenameOpen && (
+          <BatchRejectRenameDialog
+            busy={batchBusy}
+            count={selectedIdSet.size}
+            onClose={() => setRejectRenameOpen(false)}
+            onReject={() => {
+              setRejectRenameOpen(false);
+              void runBatch(() => onBatchReject
+                ? onBatchReject(selectedIds)
+                : onRemoveMovies?.(selectedIds, "library"));
+            }}
+            onRename={() => {
+              setRejectRenameOpen(false);
+              void runBatch(() => onBatchRename?.(selectedIds));
+            }}
+          />
         )}
 
         {onMoveIds && onMoveIdsToFolder && onRemoveMovies && (

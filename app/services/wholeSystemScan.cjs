@@ -31,7 +31,7 @@ function within(file, directory) {
   const relative = path.relative(directory, file);
   return relative === '' || (!relative.startsWith('..' + path.sep) && relative !== '..' && !path.isAbsolute(relative));
 }
-async function scanWholeSystem(database, { roots, resolveLongPath = true, autoDownloadSubtitleFromSubtitleCat = false, preferredSubtitleLanguage = "en", validateComplete = true, autoConvertToMp4 = false, javOnly = true, autoResolveDuplicates = false, mode = 'normal', cancelToken = { cancelled: false }, onProgress, excludedPaths = [], directoryTimeoutMs = 12000, heartbeatMs = 500, readDirectory = (directory) => fs.readdir(directory, { withFileTypes: true }) } = {}) {
+async function scanWholeSystem(database, { roots, resolveLongPath = true, autoDownloadSubtitleFromSubtitleCat = false, preferredSubtitleLanguage = "en", validateComplete = true, skipPortraitVideos = true, autoConvertToMp4 = false, javOnly = true, autoResolveDuplicates = false, mode = 'normal', cancelToken = { cancelled: false }, onProgress, excludedPaths = [], directoryTimeoutMs = 12000, heartbeatMs = 500, readDirectory = (directory) => fs.readdir(directory, { withFileTypes: true }), validateCompleteFile = (file, options) => require("./videoImport.cjs").validateCompleteVideo(file, options), probeFile = (file) => require("./ffmpegService").probeVideoFile(file) } = {}) {
   if (!['normal', 'gentle'].includes(mode)) throw new Error('Choose Normal or Gentle mode.');
   const scanRoots = [...new Set((roots || await connectedDrives()).map(root => path.resolve(root)))];
   if (!scanRoots.length && !cancelToken.cancelled) throw new Error('No accessible drives were found. Connect a drive and try again.');
@@ -110,8 +110,22 @@ async function scanWholeSystem(database, { roots, resolveLongPath = true, autoDo
           }
           report("processing", root, file, true);
           if (validateComplete) {
-            const result = await require("./videoImport.cjs").validateCompleteVideo(file, { cancelToken });
+            // validateCompleteVideo probes dimensions anyway, so the portrait
+            // filter rides along here for free. Unknown dimensions are never
+            // portrait, so a failed probe cannot drop a landscape video.
+            const result = await validateCompleteFile(file, { cancelToken, skipPortrait: skipPortraitVideos });
             if (!result.ok) { skipped++; invalidFiles.push({ path: file, reason: result.reason, status: result.status }); continue; }
+          } else if (skipPortraitVideos) {
+            // Validation is off, so nothing has probed this file yet. Probe just
+            // for orientation and skip before it reaches the database.
+            try {
+              const probe = await probeFile(file);
+              if (probe.valid && require("./portraitVideo.cjs").isPortrait(probe.width, probe.height)) {
+                skipped++;
+                invalidFiles.push({ path: file, reason: `Portrait video (${probe.width}x${probe.height}) — skipped`, status: "portrait" });
+                continue;
+              }
+            } catch { /* an unreadable probe must never reject a video */ }
           }
           let importFile = file;
           if (autoConvertToMp4 && path.extname(file).toLowerCase() !== ".mp4") {

@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import type { LibraryMode } from "../../../shared/contracts";
 import { t } from "../../../shared/uiStrings";
 import { useUiPreferences } from "../hooks/useUiPreferences";
+import { LibraryModeSwitch } from "./LibraryModeSwitch";
 
 export type BrowseDensity = "icons" | "cards";
 export type BrowseView = "library" | "actresses";
@@ -50,6 +51,8 @@ export interface BrowseDockFilterProps {
   setGroupCopies: (value: boolean) => void;
   matchCount: number;
   shownCount: number;
+  /** Normal/gentle library switch. Present in both Browse views. */
+  libraryMode?: { gentleUnlocked: boolean };
   /** Present only while the Actresses view is showing. */
   actressFilters?: ActressFilterProps;
 }
@@ -142,6 +145,12 @@ export function BrowseDock({ view, scan, filter }: BrowseDockProps) {
           </button>
         </div>
       </div>
+      {filter.libraryMode && (
+        <div className="browse-dock-field">
+          <span className="browse-dock-label">{tr("library.switch")}</span>
+          <LibraryModeSwitch compact gentleUnlocked={filter.libraryMode.gentleUnlocked} />
+        </div>
+      )}
       <label className="browse-dock-field">
         <span className="browse-dock-label">{tr("dock.sort")}</span>
         <select

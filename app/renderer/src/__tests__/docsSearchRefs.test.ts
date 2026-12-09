@@ -1105,8 +1105,9 @@ const SEARCH_READ_PATHS: Array<{ method: string; fragments: string[]; exact: str
     method: "listMovies",
     fragments: [
       "SELECT * FROM movies",
-      // No relevance sort exists; the ordering is part of the contract.
-      "ORDER BY updated_at DESC, title ASC"
+      // No relevance sort exists; the ordering comes from movieOrderBy(),
+      // whose default branch keeps the historical contract.
+      "ORDER BY ${movieOrderBy(options?.sortMode)}"
     ],
     exact: [
       "source_missing = 0",
@@ -1115,7 +1116,7 @@ const SEARCH_READ_PATHS: Array<{ method: string; fragments: string[]; exact: str
       "library_mode = 'normal'",
       "SELECT * FROM movies",
       "AND",
-      "ORDER BY updated_at DESC, title ASC",
+      "ORDER BY ${movieOrderBy(options?.sortMode)}",
       "LIMIT ? OFFSET ?",
       "",
       "?",
@@ -1507,12 +1508,31 @@ describe("layer 1 — the doc-drift lint (drift classes 2, 3, 4, 5, 6, 7, 8, 9, 
     // while a tree that lost its executables is named before the ABI gate
     // gets a chance to mislead.
     expect(scripts.pretest).toBe(
-      "node scripts/setup-doctor.cjs --check --quiet --skip electron,electron-builder && npm run verify:abi"
+      "node scripts/guard-dev-not-running.cjs && node scripts/setup-doctor.cjs --check --quiet --skip electron,electron-builder && npm run verify:abi"
+    );
+    // The dev guard leads the gate because a running dev server is the one
+    // condition the ABI gate cannot explain: it is green (the binding really
+    // is Node-ABI), yet every database-touching test dies on a
+    // NODE_MODULE_VERSION error. The guard only *reports* that conflict —
+    // it never kills dev, never rebuilds, and exits 0 so the suite still
+    // runs on an uninspectable machine (docs/testing.md rule 3: pretest
+    // stays a pure gate).
+    expect(scripts.pretest).toContain("guard-dev-not-running");
+    expect(scripts.pretest.indexOf("guard-dev-not-running")).toBeLessThan(
+      scripts.pretest.indexOf("verify:abi")
     );
     // dev compiles and launches, it never packages: electron-builder's plain
     // binaries are not its preflight's business.
     expect(scripts.predev).toBe(
-      "node scripts/setup-doctor.cjs --check --quiet --skip electron-builder"
+      "node scripts/setup-doctor.cjs --check --quiet --skip electron-builder && node scripts/ensure-electron-abi.cjs"
+    );
+    // dev is an Electron-facing entrypoint, so it is allowed to heal (rule 3,
+    // same asymmetry as pretest:e2e) — and it must: running the unit suite
+    // leaves Node-ABI behind, which makes `npm run dev` die inside the main
+    // process with a NODE_MODULE_VERSION error that names no fix.
+    expect(scripts.predev).toContain("ensure-electron-abi");
+    expect(scripts.predev.indexOf("setup-doctor")).toBeLessThan(
+      scripts.predev.indexOf("ensure-electron-abi")
     );
     expect(scripts.pretest).not.toMatch(/rebuild/i);
     expect(scripts["pretest:e2e"]).toBe(
@@ -1541,6 +1561,7 @@ describe("layer 1 — the doc-drift lint (drift classes 2, 3, 4, 5, 6, 7, 8, 9, 
       "verify:abi:electron": "node scripts/abi-check.cjs --electron",
       "diagnose:abi": "node scripts/diagnose-abi.cjs",
       "drill:abi": "node scripts/drill-abi-contract.cjs",
+      "ensure:abi": "node scripts/ensure-electron-abi.cjs",
     };
     for (const [name, expected] of Object.entries(wired)) {
       expect(scripts[name], `npm script ${name}`).toBe(expected);

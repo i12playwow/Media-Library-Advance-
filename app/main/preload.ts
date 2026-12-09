@@ -1,4 +1,5 @@
-import type { ActressMetadataRescanSummary, LibraryMoveResult, FtsHealth, RelinkMissingResult } from "../shared/contracts";
+import type { ActressMetadataRescanSummary, BatchRelinkResult, DuplicateAutoResolveResult, LibraryMoveResult, FtsHealth, RelinkMissingResult } from "../shared/contracts";
+import type { SortMode } from "../shared/librarySort";
 import { contextBridge, ipcRenderer } from "electron";
 import type {
   AppShellState,
@@ -46,7 +47,8 @@ import type {
   MediaJobEnqueueResult,
   SubtitleQueueOptions,
   TitleLanguage,
-  UiLanguage
+  UiLanguage,
+  TrimMovieResult
 } from "../shared/contracts";
 
 let libraryViewMode: "all" | "normal" | "gentle"=new URLSearchParams(window.location.search).has('playerWindow')?'all':'normal';
@@ -111,8 +113,8 @@ openPlayerWindow: (id?: string | null): Promise<{ok:boolean}> => ipcRenderer.inv
     ipcRenderer.invoke("shell:showInFolder", filePath),
   pickScanFolder: (options: ScanAutomationOptions): Promise<ScanSummary> =>
     ipcRenderer.invoke("movies:pickScan", options),
-  listMovies: (query?: string, limit?: number, offset?: number): Promise<MovieRecord[]> =>
-    ipcRenderer.invoke("movies:list", { query, limit, offset, mode: libraryViewMode }),
+  listMovies: (query?: string, limit?: number, offset?: number, sortMode?: SortMode): Promise<MovieRecord[]> =>
+    ipcRenderer.invoke("movies:list", { query, limit, offset, sortMode, mode: libraryViewMode }),
   countMovies: (query?: string): Promise<number> =>
     ipcRenderer.invoke("movies:count", { query, mode: libraryViewMode }),
   countMoviesByMode: (query?: string): Promise<MovieModeCounts> =>
@@ -123,6 +125,8 @@ openPlayerWindow: (id?: string | null): Promise<{ok:boolean}> => ipcRenderer.inv
     ipcRenderer.invoke("movies:refreshPosters", movieIds),
   backfillMissingPosters: (): Promise<PosterBackfillSummary> =>
     ipcRenderer.invoke("movies:backfillPosters"),
+  trimMovie: (movieId: string, options: { startSeconds?: number; endSeconds?: number | null; crf?: number }): Promise<TrimMovieResult> =>
+    ipcRenderer.invoke("movies:trim", movieId, options),
   scanLibraries: (options?: ScanAutomationOptions): Promise<ScanSummary> =>
     ipcRenderer.invoke("movies:scan", options),
   cancelScan: (): Promise<void> =>
@@ -174,6 +178,8 @@ openPlayerWindow: (id?: string | null): Promise<{ok:boolean}> => ipcRenderer.inv
     ipcRenderer.invoke("movies:forgetMissing", movieId),
   relinkMissingMovie: (movieId: string): Promise<RelinkMissingResult> =>
     ipcRenderer.invoke("movies:relinkMissing", movieId),
+  batchRelinkMissingMovies: (ids: string[]): Promise<BatchRelinkResult> =>
+    ipcRenderer.invoke("movies:batchRelinkMissing", ids),
   getFtsHealth: (): Promise<FtsHealth> =>
     ipcRenderer.invoke("settings:getFtsHealth"),
   rebuildFtsIndex: (): Promise<boolean> =>
@@ -225,6 +231,8 @@ openPlayerWindow: (id?: string | null): Promise<{ok:boolean}> => ipcRenderer.inv
   },
   resolveDuplicate: (keepPath: string, deletePaths: string[]): Promise<{ deleted: number; blocked: number; failed: Array<{ path: string; error: string }> }> =>
     ipcRenderer.invoke("duplicates:resolve", keepPath, deletePaths),
+  autoResolveAffectedDuplicates: (ids: string[]): Promise<DuplicateAutoResolveResult> =>
+    ipcRenderer.invoke("duplicates:autoResolveAffected", ids),
   actressSetPhoto: (name: string): Promise<Record<string, string>> =>
     ipcRenderer.invoke("actress:setPhoto", name),
   addSubtitleDir: (): Promise<AppShellState> =>

@@ -4,6 +4,7 @@ import fs from "node:fs";
 import fsp from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { type ChildProcessWithoutNullStreams } from "node:child_process";
+import { Readable } from "node:stream";
 import type { BrowserWindow as BrowserWindowType } from "electron";
 
 const { app, BrowserWindow, dialog, ipcMain, protocol, session, shell, WebContentsView, safeStorage } = require("electron") as typeof import("electron");
@@ -20,7 +21,7 @@ import { extractVideoIdFromPath } from "../shared/videoId";
 import { isOrganizationSentinel } from "../shared/organizationTemplates";
 import { fetchSubtitleCatResults } from "../services/subtitleCat";
 import { runFfmpeg, probeVideoFile } from "../services/ffmpegService";
-import { resolveDuplicateGroup } from "../services/duplicateResolution";
+import { findCatalogDuplicateGroups, resolveDuplicateGroup } from "../services/duplicateResolution";
 import { preserveExistingFile } from "../services/subtitleBackup";
 import { canAccessMovie, scanRootsForSession } from "../services/gentleGate";
 import { createMediaProcessingQueue } from "../services/mediaProcessingQueue";
@@ -38,6 +39,19 @@ const { createLibraryBackup } = require("../services/libraryBackup.cjs") as {
     cancel: () => void;
   };
 };
+const { relinkMissing } = require("../services/backgroundRelink.cjs") as {
+  relinkMissing: (
+    database: DatabaseClient,
+    missing: MovieRecord[],
+    options: {
+      roots: string[];
+      excludedPaths: string[];
+      canRun: () => boolean;
+      onChanged?: () => void;
+      onRelinked?: (movie: MovieRecord, sourcePath: string) => void;
+    }
+  ) => Promise<void>;
+};
 const { createCatalogSnapshot } = require("../services/catalogSnapshot.cjs") as {
   createCatalogSnapshot: (options: {
     resolveDatabase: () => DatabaseClient;
@@ -50,8 +64,11 @@ const { createCatalogSnapshot } = require("../services/catalogSnapshot.cjs") as 
     restore: (request: { file?: string }) => Promise<CatalogSnapshotRestoreResult>;
   };
 };
+import type { SortMode } from "../shared/librarySort";
 import type {
   AppShellState,
+  BatchRelinkResult,
+  DuplicateAutoResolveResult,
   BackupManifestResult,
   BackupProgress,
   BackupResult,
@@ -146,6 +163,33 @@ protocol.registerSchemesAsPrivileged([{
     stream: true
   }
 }]);
+
+// Content types for the library formats the player can open. A wrong type
+// makes the <video> element refuse the source outright, so this table is
+// part of the protocol contract, not a nicety.
+const MEDIA_MIME_BY_EXT: Record<string, string> = {
+  ".mp4": "video/mp4",
+  ".m4v": "video/x-m4v",
+  ".webm": "video/webm",
+  ".mkv": "video/x-matroska",
+  ".avi": "video/x-msvideo",
+  ".mov": "video/quicktime",
+  ".ts": "video/mp2t",
+  ".m2ts": "video/mp2t",
+  ".wmv": "video/x-ms-wmv",
+  ".flv": "video/x-flv",
+  ".mpg": "video/mpeg",
+  ".mpeg": "video/mpeg",
+  ".mp3": "audio/mpeg",
+  ".m4a": "audio/mp4",
+  ".aac": "audio/aac",
+  ".flac": "audio/flac",
+  ".wav": "audio/wav",
+  ".ogg": "audio/ogg",
+  ".opus": "audio/ogg",
+  ".vtt": "text/vtt",
+  ".srt": "text/plain"
+};
 
 function resolveAppIconPath(): string {
   return path.join(app.getAppPath(), "resources", "icon.png");
@@ -875,6 +919,13 @@ async function backfillMoviePosters(
       continue;
     }
 
+    // Archived rows still need to be selectable as "no poster", but spending a
+    // scan pass trying to open a file that is not on disk only produces noise.
+    if (movie.sourceMissing) {
+      summary.skipped += 1;
+      continue;
+    }
+
     if (movie.posterUrl && !forceRefresh) {
       summary.skipped += 1;
       continue;
@@ -1132,6 +1183,47 @@ ipcMain.handle("player:windowAction",playerWindow.windowAction);
         ? { ok: true, sourcePath: chosenPath, error: null }
         : { ok: false, sourcePath: null, error: "Movie not found." };
     });
+    ipcMain.handle("movies:batchRelinkMissing", async (event, ids: string[]): Promise<BatchRelinkResult> => {
+      if (event.sender !== mainWindow?.webContents) throw new Error("Unavailable outside the main app.");
+      if (!Array.isArray(ids) || ids.length === 0 || ids.some((id) => typeof id !== "string" || !id)) {
+        throw new Error("Choose at least one movie to relink.");
+      }
+      if (ids.length > 500) throw new Error("Relink at most 500 movies at a time.");
+      const requested = new Set(ids);
+      const missing = database.listMissingMovies().filter((movie) => requested.has(movie.id));
+      if (missing.length === 0) return { attempted: [], relinked: [], error: null };
+
+      const choice = await dialog.showOpenDialog(mainWindow!, {
+        title: `Choose the folder containing ${missing.length} relocated video(s)`,
+        properties: ["openDirectory", "createDirectory"]
+      });
+      if (choice.canceled || choice.filePaths.length === 0) {
+        return { attempted: missing.map((movie) => movie.id), relinked: [], error: null };
+      }
+
+      const relinked: string[] = [];
+      await relinkMissing(database, missing, {
+        roots: [choice.filePaths[0]],
+        excludedPaths: [],
+        canRun: () => true,
+        onRelinked: (movie) => relinked.push(movie.id)
+      });
+      return { attempted: missing.map((movie) => movie.id), relinked, error: null };
+    });
+    ipcMain.handle("movies:trim", async (event, movieId: string, options: { startSeconds?: number; endSeconds?: number | null; crf?: number }) => {
+      if (event.sender !== mainWindow?.webContents) throw new Error("Unavailable outside the main app.");
+      if (activeScanToken || movieRenamer.isBusy()) throw new Error("Wait for the scan or rename to finish before trimming movies.");
+      const movie = database.getMovie(movieId);
+      if (!movie) throw new Error("Movie not found.");
+      // The trim service replaces the video file in place; the sidecar
+      // `<stem>.poster.jpg` keeps its name, so the existing poster stays valid.
+      return require("../services/movieTrim.cjs").trimMovieFile({
+        sourcePath: movie.sourcePath,
+        startSeconds: options?.startSeconds ?? 0,
+        endSeconds: options?.endSeconds ?? null,
+        crf: options?.crf ?? 23
+      });
+    });
 const linkActressMovies = require("../services/actressMovies.cjs").createActressMovieLinker({ database, isGentleUnlocked: () => gentleUnlocked });
     ipcMain.handle("actress:linkMovies", async (event, name: string, ids: string[]) => { if (event.sender !== mainWindow?.webContents) throw new Error("Unavailable outside the main app."); if (activeScanToken) throw new Error("Wait for the scan to finish before linking movies."); return linkActressMovies(name, ids); });
     let actressRescan: Promise<ActressMetadataRescanSummary> | undefined;
@@ -1144,13 +1236,14 @@ const linkActressMovies = require("../services/actressMovies.cjs").createActress
       return actressRescan;
     });
     ipcMain.handle("movies:summary", (event) => { if (event.sender !== mainWindow?.webContents) throw new Error("Unavailable outside the main app."); return require("../services/librarySummary.cjs").librarySummary(database, gentleUnlocked); });
-    ipcMain.handle("movies:list", async (_event, args?: { query?: string; mode?: LibraryMode; limit?: number; offset?: number }) => {
+    ipcMain.handle("movies:list", async (_event, args?: { query?: string; mode?: LibraryMode; limit?: number; offset?: number; sortMode?: SortMode }) => {
     return database.listMovies({
       includeGentle: gentleUnlocked,
             mode: args?.mode === "gentle" ? "gentle" : args?.mode === "normal" ? "normal" : undefined,
       query: args?.query ?? "",
       limit: args?.limit ?? 200,
-      offset: args?.offset ?? 0
+      offset: args?.offset ?? 0,
+      sortMode: args?.sortMode
     });
   });
 
@@ -1370,7 +1463,7 @@ const linkActressMovies = require("../services/actressMovies.cjs").createActress
     emitScanProgress({ stage: "preparing", mode, currentRoot: null, currentFile: null, processedFiles: 0, totalFiles: 0, imported: 0, skipped: 0, message: "Whole-system scan: finding connected drives..." });
     try {
       const roots = await scanner.connectedDrives({ cancelToken: activeScanToken });
-      const summary = await scanner.scanWholeSystem(database, { roots, resolveLongPath: options?.resolveLongPath !== false, autoDownloadSubtitleFromSubtitleCat: Boolean(options?.autoDownloadSubtitleFromSubtitleCat), preferredSubtitleLanguage: options?.preferredSubtitleLanguage || "en", validateComplete: options?.importOnlyCompleteVideos !== false, autoConvertToMp4: Boolean(options?.autoConvertToMp4), autoResolveDuplicates: Boolean(options?.autoResolveDuplicates), javOnly: options?.javOnly !== false, mode, cancelToken: activeScanToken, onProgress: emitScanProgress, excludedPaths: [app.getPath("userData")] });
+      const summary = await scanner.scanWholeSystem(database, { roots, resolveLongPath: options?.resolveLongPath !== false, autoDownloadSubtitleFromSubtitleCat: Boolean(options?.autoDownloadSubtitleFromSubtitleCat), preferredSubtitleLanguage: options?.preferredSubtitleLanguage || "en", validateComplete: options?.importOnlyCompleteVideos !== false, skipPortraitVideos: options?.skipPortraitVideos !== false, autoConvertToMp4: Boolean(options?.autoConvertToMp4), autoResolveDuplicates: Boolean(options?.autoResolveDuplicates), javOnly: options?.javOnly !== false, mode, cancelToken: activeScanToken, onProgress: emitScanProgress, excludedPaths: [app.getPath("userData")] });
       if (!summary.cancelled) {
         database.appendScanHistory(summary);
         for (const movie of database.listMovies({ includeGentle: gentleUnlocked, limit: Number.MAX_SAFE_INTEGER })) mediaProcessingQueue.enqueueAutomatic(movie.id);
@@ -1500,6 +1593,39 @@ const linkActressMovies = require("../services/actressMovies.cjs").createActress
         // cannot delete Gentle files by claiming the library is unlocked.
         isGentleUnlocked: () => gentleUnlocked
       });
+    }
+  );
+
+  ipcMain.handle(
+    "duplicates:autoResolveAffected",
+    async (event, ids: string[]): Promise<DuplicateAutoResolveResult> => {
+      if (event.sender !== mainWindow?.webContents) throw new Error("Unavailable outside the main app.");
+      if (!Array.isArray(ids) || ids.some((id) => typeof id !== "string" || !id)) {
+        throw new Error("Invalid movie ids for duplicate resolution.");
+      }
+      const groups = findCatalogDuplicateGroups(database, ids);
+      const result: DuplicateAutoResolveResult = { groups: groups.length, deleted: 0, blocked: 0, failed: [] };
+      for (const group of groups) {
+        for (const id of group.samePathIds) {
+          try {
+            database.deleteMovie(id);
+            result.deleted += 1;
+          } catch (error) {
+            result.failed.push({ path: group.keepPath, error: error instanceof Error ? error.message : "Catalog row not removed." });
+          }
+        }
+        if (group.deletePaths.length === 0) continue;
+        const resolved = await resolveDuplicateGroup({
+          database,
+          keepPath: group.keepPath,
+          deletePaths: group.deletePaths,
+          isGentleUnlocked: () => gentleUnlocked
+        });
+        result.deleted += resolved.deleted;
+        result.blocked += resolved.blocked;
+        result.failed.push(...resolved.failed);
+      }
+      return result;
     }
   );
 
@@ -1911,7 +2037,19 @@ app.whenReady().then(() => {
     },
     onChanged: (state) => mainWindow?.webContents.send("processing:changed", state)
   });
-  protocol.registerFileProtocol("mla-media", (request, callback) => {
+  // `mla-media:` serves library files to the renderer. It is registered as a
+  // `standard` scheme, which means the renderer's origin (http://127.0.0.1:5173
+  // in dev, app:// in production) sees it as CROSS-ORIGIN. Two consequences
+  // mattered for playback:
+  //   1. Web Audio's createMediaElementSource() taints a cross-origin element
+  //      unless the response carries an explicit CORS header — the graph then
+  //      builds "successfully" and outputs silence. That was the "video plays,
+  //      no sound" bug; the old registerFileProtocol sent no headers at all.
+  //   2. A custom handler must honour Range requests itself, or seeking and
+  //      the media element's progressive buffering degrade.
+  // protocol.handle() (rather than registerFileProtocol) is what lets us set
+  // those headers and stream ranges.
+  protocol.handle("mla-media", async (request) => {
     try {
       const parsed = new URL(request.url);
       let filePath: string;
@@ -1927,9 +2065,72 @@ app.whenReady().then(() => {
         filePath = fileURLToPath(fileUrl);
       }
 
-      callback({ path: filePath });
+      // CORS: this is what un-taints the element for Web Audio. It has to be
+      // on every response, including errors — the player's <video> asks for
+      // CORS mode (crossOrigin="anonymous"), so a header-less 404 surfaces as
+      // a CORS failure instead of the real "file missing" media error.
+      const headers: Record<string, string> = {
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Methods": "GET, HEAD, OPTIONS",
+        "Access-Control-Allow-Headers": "*",
+        "Access-Control-Expose-Headers": "Content-Range, Content-Length, Accept-Ranges",
+        "Accept-Ranges": "bytes"
+      };
+
+      const stat = await fsp.stat(filePath);
+      if (!stat.isFile()) {
+        return new Response(`Not a file: ${filePath}`, { status: 404, headers });
+      }
+
+      if (request.method === "OPTIONS") {
+        return new Response(null, { status: 204, headers });
+      }
+
+      const mime = MEDIA_MIME_BY_EXT[path.extname(filePath).toLowerCase()] ?? "application/octet-stream";
+      headers["Content-Type"] = mime;
+
+      // Range support: media elements ask for byte ranges to seek and to
+      // buffer progressively. Serving the whole file for a range request
+      // still plays, but seeking stalls until the full download completes.
+      const range = request.headers.get("range");
+      const rangeMatch = range ? /^bytes=(\d*)-(\d*)$/.exec(range.trim()) : null;
+      if (rangeMatch) {
+        const start = rangeMatch[1] ? Number(rangeMatch[1]) : 0;
+        const end = rangeMatch[2] ? Math.min(Number(rangeMatch[2]), stat.size - 1) : stat.size - 1;
+        // Validate BEFORE touching the filesystem: createReadStream throws
+        // synchronously on start > end, and a throw after the stream has been
+        // partially handed to Response surfaces to the renderer as a failed
+        // fetch instead of a clean 416 (media elements then treat the source
+        // as broken rather than retrying). A start past EOF is unsatisfiable.
+        const satisfiable =
+          Number.isFinite(start) &&
+          Number.isFinite(end) &&
+          start >= 0 &&
+          start < stat.size &&
+          start <= end;
+        if (satisfiable) {
+          headers["Content-Range"] = `bytes ${start}-${end}/${stat.size}`;
+          headers["Content-Length"] = String(end - start + 1);
+          const stream = fs.createReadStream(filePath, { start, end });
+          return new Response(Readable.toWeb(stream) as ReadableStream, {
+            status: 206,
+            headers
+          });
+        }
+        return new Response(null, {
+          status: 416,
+          headers: { ...headers, "Content-Range": `bytes */${stat.size}` }
+        });
+      }
+
+      headers["Content-Length"] = String(stat.size);
+      const stream = fs.createReadStream(filePath);
+      return new Response(Readable.toWeb(stream) as ReadableStream, { status: 200, headers });
     } catch {
-      callback({ error: -6 });
+      return new Response("Could not read media file", {
+        status: 404,
+        headers: { "Access-Control-Allow-Origin": "*" }
+      });
     }
   });
   registerHandlers();

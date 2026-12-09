@@ -179,26 +179,44 @@ async function extractLocalPoster(
 
   try {
     await fs.mkdir(path.dirname(posterPath), { recursive: true });
-    const captureOffset = await resolveCaptureOffset(movie.sourcePath);
-
-    await runFfmpeg([
-      "-y",
-      "-ss",
-      captureOffset.toFixed(1),
-      "-i",
-      movie.sourcePath,
+    const captureOffset = await resolveCaptureOffset(movie.sourcePath).catch(() => 15);
+    const tail = [
       "-frames:v",
       "1",
+      // Limited-range (tv) YUV is rejected by ffmpeg's MJPEG encoder in
+      // strict mode; yuvj420p converts it to the full-range JPEG variant.
       "-vf",
-      "scale=640:-2",
+      "scale=640:-2,format=yuvj420p",
       "-q:v",
       "4",
       "-update",
       "1",
       posterPath
-    ]);
+    ];
 
-    return await readPosterAsDataUrl(posterPath);
+    // No single seek form works for every library file:
+    //  - MP4 captures with a broken edit list need -ignore_editlist before
+    //    the input, otherwise the offset seek decodes zero frames.
+    //  - That flag belongs to the mov demuxer and is rejected outright for
+    //    MPEG-TS files that merely carry a .mp4 extension.
+    //  - Output-side seeking works for TS but decodes nothing for the MP4s
+    //    above. A first-frame capture is the final fallback.
+    const attempts: string[][] = [
+      ["-y", "-ignore_editlist", "1", "-ss", captureOffset.toFixed(1), "-i", movie.sourcePath, ...tail],
+      ["-y", "-i", movie.sourcePath, "-ss", captureOffset.toFixed(1), ...tail],
+      ["-y", "-i", movie.sourcePath, ...tail]
+    ];
+    for (const args of attempts) {
+      await fs.rm(posterPath, { force: true });
+      try {
+        await runFfmpeg(args);
+        const stat = await fs.stat(posterPath);
+        if (stat.size > 0) return await readPosterAsDataUrl(posterPath);
+      } catch {
+        // Try the next seek form.
+      }
+    }
+    return null;
   } catch {
     return null;
   }

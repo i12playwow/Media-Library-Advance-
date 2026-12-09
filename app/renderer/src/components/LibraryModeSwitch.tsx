@@ -3,7 +3,14 @@ import { t } from '../../../shared/uiStrings';
 import { useUiPreferences } from '../hooks/useUiPreferences';
 import { useLibraryCounts } from './LibraryCounts';
 
-export function LibraryModeSwitch({ gentleUnlocked }: { gentleUnlocked: boolean }) {
+export function LibraryModeSwitch({
+  gentleUnlocked,
+  compact = false,
+}: {
+  gentleUnlocked: boolean;
+  /** Dock version: just the two mode buttons, no counts or hidden summary. */
+  compact?: boolean;
+}) {
   const api = window.desktopApi;
   const { uiLanguage } = useUiPreferences();
   const tr = (key: string) => t(key, uiLanguage);
@@ -32,21 +39,27 @@ export function LibraryModeSwitch({ gentleUnlocked }: { gentleUnlocked: boolean 
   const gentleLabel = gentleUnlocked ? `${totals?.byMode?.gentle?.available?.toLocaleString() ?? '—'} ${tr('library.movies')}` : tr('library.locked');
 
   return (
-    <div className="library-mode-switch" role="group" aria-label={tr('library.switch')}>
+    <div
+      className={`library-mode-switch${compact ? ' compact' : ''}`}
+      role="group"
+      aria-label={tr(compact ? 'dock.librarySwitch' : 'library.switch')}
+    >
       <button type="button" aria-label={normalName} aria-pressed={mode === 'normal'} onClick={() => change('normal')}>
         <span className="mode-icon mode-icon-normal" aria-hidden="true" />{tr('library.normal')}
-        <small>{totals?.byMode?.normal.available?.toLocaleString() ?? '—'} {tr('library.movies')}</small>
+        {!compact && <small>{totals?.byMode?.normal.available?.toLocaleString() ?? '—'} {tr('library.movies')}</small>}
       </button>
       <button type="button" aria-label={gentleName} aria-pressed={mode === 'gentle'} disabled={!gentleUnlocked} title={gentleUnlocked ? tr('library.browseGentle') : tr('library.unlockGentle')} onClick={() => change('gentle')}>
         <span className="mode-icon mode-icon-gentle" aria-hidden="true" />{tr('library.gentle')}
-        <small>{gentleLabel}</small>
+        {!compact && <small>{gentleLabel}</small>}
       </button>
-      <div className="library-summary-detail" aria-hidden="true">
-        <span data-count-key="available">{totals?.available?.toLocaleString() ?? '—'}</span>
-        <span data-count-key="missing">{totals?.missing?.toLocaleString() ?? '—'}</span>
-        <span data-count-key="normal">{totals?.byMode?.normal.cataloged?.toLocaleString() ?? '—'}</span>
-        <span data-count-key="gentle">{gentleUnlocked ? (totals?.byMode?.gentle?.cataloged?.toLocaleString() ?? '—') : tr('library.locked')}</span>
-      </div>
+      {!compact && (
+        <div className="library-summary-detail" aria-hidden="true">
+          <span data-count-key="available">{totals?.available?.toLocaleString() ?? '—'}</span>
+          <span data-count-key="missing">{totals?.missing?.toLocaleString() ?? '—'}</span>
+          <span data-count-key="normal">{totals?.byMode?.normal.cataloged?.toLocaleString() ?? '—'}</span>
+          <span data-count-key="gentle">{gentleUnlocked ? (totals?.byMode?.gentle?.cataloged?.toLocaleString() ?? '—') : tr('library.locked')}</span>
+        </div>
+      )}
     </div>
   );
 }

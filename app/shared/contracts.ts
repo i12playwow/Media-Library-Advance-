@@ -225,6 +225,19 @@ export interface RelinkMissingResult {
   error: string | null;
 }
 
+export interface BatchRelinkResult {
+  attempted: string[];
+  relinked: string[];
+  error: string | null;
+}
+
+export interface DuplicateAutoResolveResult {
+  groups: number;
+  deleted: number;
+  blocked: number;
+  failed: Array<{ path: string; error: string }>;
+}
+
 // Streaming progress for "back up all movies" (backup:progress pushes).
 export interface BackupProgress {
   phase: "copying" | "done";
@@ -361,6 +374,17 @@ export interface ConvertVideoResult {
   ok: boolean;
   url?: string;
   error?: string;
+}
+
+// Result of trimming a movie file in place (start/end cut + re-encode).
+export interface TrimMovieResult {
+  ok: boolean;
+  /** Size of the original file before trimming, in bytes. */
+  oldBytes: number;
+  /** Size of the trimmed file, in bytes. */
+  newBytes: number;
+  /** Duration of the trimmed output, in seconds. */
+  durationSeconds: number;
 }
 
 export type MediaProcessingJobKind = "convert-mp4" | "generate-subtitle";

@@ -374,10 +374,15 @@ export function PlayerPage({
               </div>
             </div>
           ) : playerFileUrl ? (
+          // The media comes from the custom `mla-media:` scheme, which is
+          // cross-origin to the renderer. Without an explicit CORS request the
+          // element stays tainted and createMediaElementSource() (used for
+          // volume above 100%) outputs silence while the picture plays.
             <video
               ref={videoRef}
               className="player-video"
               src={playerFileUrl}
+              crossOrigin="anonymous"
               controls={Boolean(playerPlaybackError)}
               preload="metadata"
               playsInline

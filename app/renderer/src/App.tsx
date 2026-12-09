@@ -1,7 +1,8 @@
 import { BrowsePageMemory } from "./components/BrowsePageMemory";
 import { PageSlot } from "./components/PageSlot";
 import { BrowsePanel, type BrowseView } from "./components/BrowsePanel";
-import { BrowseDock, readDensity, writeDensity, type BrowseDensity } from "./components/BrowseDock";
+import { readDensity, writeDensity, type BrowseDensity } from "./components/BrowseDock";
+import { JavBossFilterBar } from "./components/JavBossFilterBar";
 import { MovieDetailOverlay } from "./components/MovieDetailOverlay";
 import { useMovieActressIndex } from "./hooks/useMovieActressIndex";
 import React, {
@@ -28,6 +29,7 @@ import { AppTopBar } from "./components/AppTopBar";
 import { ActressesPage } from "./components/ActressesPage";
 import { ContextMenu } from "./components/ContextMenu";
 import { DisplayNameDialog } from "./components/DisplayNameDialog";
+import { TrimMovieDialog } from "./components/TrimMovieDialog";
 import { ActressContextMenu } from "./components/ActressContextMenu";
 import { GenerationCenter } from "./components/GenerationCenter";
 import { HomePage } from "./components/HomePage";
@@ -118,6 +120,9 @@ export function App() {
     y: number;
   } | null>(null);
   const [displayNameDialog, setDisplayNameDialog] = useState<{
+    movie: MovieRecord;
+  } | null>(null);
+  const [trimDialog, setTrimDialog] = useState<{
     movie: MovieRecord;
   } | null>(null);
   const [actressContextMenu, setActressContextMenu] = useState<{
@@ -219,6 +224,18 @@ export function App() {
   const [actressOrder, setActressOrder] = useState("count");
   const [detailMovieId, setDetailMovieId] = useState<string | null>(null);
   const movieActressIndex = useMovieActressIndex(actressDirectory);
+  // Options for the JavBoss-style tag/name picker. The pool is the full
+  // library, not the current 200-row page, so a tag still resolves when the
+  // matching titles are past the first page.
+  const keywordOptions = useMemo(
+    () => Array.from(new Set(allMoviesPool.flatMap((movie) => movie.keywords ?? []).filter(Boolean)))
+      .sort((a, b) => a.localeCompare(b)),
+    [allMoviesPool]
+  );
+  const actressOptions = useMemo(
+    () => actressDirectory.map((entry) => entry.name).filter(Boolean).sort((a, b) => a.localeCompare(b)),
+    [actressDirectory]
+  );
   const navigateBrowse = useCallback((view: BrowseView) => setActivePage(view), []);
   const openActressProfile = useCallback((name: string) => {
     setSelectedActress(name);
@@ -506,6 +523,81 @@ export function App() {
     setStatusMessage,
   });
 
+  // Batch toolbar actions share one post-step: look for duplicate rows the
+  // relink/rename just created and resolve them with the main process's
+  // guarded duplicate service. The renderer never decides which file to keep.
+  async function autoResolveAffected(ids: string[]): Promise<number> {
+    if (!desktopApi?.autoResolveAffectedDuplicates || ids.length === 0) return 0;
+    const result = await desktopApi.autoResolveAffectedDuplicates(ids);
+    if (result.failed.length) {
+      setStatusMessage(`${result.failed.length} duplicate(s) could not be resolved: ${result.failed[0].error}`);
+    }
+    return result.groups;
+  }
+
+  async function handleBatchRelink(ids: string[]): Promise<void> {
+    if (!desktopApi?.batchRelinkMissingMovies) return;
+    setStatusMessage("Relinking selected movies…");
+    try {
+      const result = await desktopApi.batchRelinkMissingMovies(ids);
+      if (result.error) throw new Error(result.error);
+      if (result.relinked.length === 0) {
+        setStatusMessage(result.attempted.length
+          ? "No unambiguous file matches were found in that folder."
+          : "None of the selected movies are missing.");
+        return;
+      }
+      await refreshMovies(deferredSearch);
+      const groups = await autoResolveAffected(result.relinked);
+      await refreshMovies(deferredSearch);
+      setAllMoviesPool(await desktopApi.listAllMovies());
+      setSelectedIds([]);
+      setStatusMessage(
+        `Relinked ${result.relinked.length} movie(s).` +
+        (groups > 0 ? ` Auto-resolved ${groups} duplicate(s).` : "")
+      );
+    } catch (error) {
+      setStatusMessage(error instanceof Error ? error.message : "Batch relink failed.");
+    }
+  }
+
+  async function handleBatchRename(ids: string[]): Promise<void> {
+    if (!desktopApi?.autoRenameFromJavDatabase) return;
+    setStatusMessage("Renaming selected movies…");
+    try {
+      const { results } = await desktopApi.autoRenameFromJavDatabase(ids);
+      const renamed = results.filter((result) => result.status === "renamed").map((result) => result.id);
+      const failed = results.filter((result) => result.status === "failed" || result.status === "skipped").length;
+      if (renamed.length === 0) {
+        setStatusMessage(failed ? `No movies were renamed (${failed} skipped or failed).` : "Movie names were already up to date.");
+        return;
+      }
+      await refreshMovies(deferredSearch);
+      const groups = await autoResolveAffected(renamed);
+      await refreshMovies(deferredSearch);
+      setAllMoviesPool(await desktopApi.listAllMovies());
+      setSelectedIds([]);
+      setStatusMessage(
+        `Renamed ${renamed.length} movie(s).` +
+        (failed ? ` ${failed} skipped or failed.` : "") +
+        (groups > 0 ? ` Auto-resolved ${groups} duplicate(s).` : "")
+      );
+    } catch (error) {
+      setStatusMessage(error instanceof Error ? error.message : "Batch rename failed.");
+    }
+  }
+
+  async function handleBatchReject(ids: string[]): Promise<void> {
+    await removeMovies(ids, "library");
+    if (!desktopApi) return;
+    const groups = await autoResolveAffected(ids);
+    if (groups > 0) {
+      await refreshMovies(deferredSearch);
+      setAllMoviesPool(await desktopApi.listAllMovies());
+      setStatusMessage(`Auto-resolved ${groups} duplicate(s).`);
+    }
+  }
+
   useEffect(() => {
     if (!desktopApi || !selectedActress) {
       setSelectedActressPhotos([]);
@@ -643,7 +735,9 @@ export function App() {
     return () => {
       el.removeEventListener("scroll", onScroll);
       if (frame) cancelAnimationFrame(frame);
-      window.clearTimeout(releaseTimerRef.current);
+      // Do not clear releaseTimerRef here: this cleanup runs after the layout
+      // effect has already scheduled the next release. Clearing it would leave
+      // scrollRestoringRef stuck at true, so user scrolls would never be saved.
     };
   }, [activeView]);
 
@@ -821,6 +915,10 @@ export function App() {
       />
 
       <main className="content" ref={contentRef}>
+        {/* The hidden title bar leaves a 40px strip above the sticky topbar
+            where no renderer element claimed the drag region, so the window
+            could not be moved by grabbing its top edge. */}
+        <div className="window-drag-strip" aria-hidden="true" />
         <AppTopBar
           searchInput={searchInput}
           onSearchChange={setSearchInput}
@@ -935,34 +1033,36 @@ export function App() {
             />
           }
           dock={
-            <BrowseDock
-              filter={{
-                actressFilters: browseView === "actresses" ? {
-                  gentleUnlocked: appState?.gentleUnlocked ?? false,
-                  modeFilter: actressModeFilter,
-                  order: actressOrder,
-                  profileCount: actressDirectory.length,
-                  query: actressQuery,
-                  region: actressRegionFilter,
-                  regions: [...new Set(actressDirectory.map((entry) => entry.region || "Unknown"))].sort(),
-                  setModeFilter: setActressModeFilter,
-                  setOrder: setActressOrder,
-                  setQuery: setActressQuery,
-                  setRegion: setActressRegionFilter,
-                } : undefined,
-                changeGridColumns,
-                density,
-                gridColumns,
-                groupCopies,
-                matchCount: movieTotalCount,
-                setDensity,
-                setGroupCopies,
-                setSortMode: setSortMode as (value: never) => void,
-                shownCount: movies.length,
-                sortMode,
-                sortOptions: SORT_OPTIONS,
-                view: browseView,
-              }}
+            <JavBossFilterBar
+              actressOptions={actressOptions}
+              actressFilters={browseView === "actresses" ? {
+                gentleUnlocked: appState?.gentleUnlocked ?? false,
+                modeFilter: actressModeFilter,
+                order: actressOrder,
+                profileCount: actressDirectory.length,
+                query: actressQuery,
+                region: actressRegionFilter,
+                regions: [...new Set(actressDirectory.map((entry) => entry.region || "Unknown"))].sort(),
+                setModeFilter: setActressModeFilter,
+                setOrder: setActressOrder,
+                setQuery: setActressQuery,
+                setRegion: setActressRegionFilter,
+              } : undefined}
+              changeGridColumns={changeGridColumns}
+              density={density}
+              gridColumns={gridColumns}
+              groupCopies={groupCopies}
+              keywordOptions={keywordOptions}
+              libraryMode={{ gentleUnlocked: appState?.gentleUnlocked ?? false }}
+              matchCount={movieTotalCount}
+              onSearchChange={setSearchInput}
+              searchInput={searchInput}
+              setDensity={setDensity}
+              setGroupCopies={setGroupCopies}
+              setSortMode={setSortMode as (value: never) => void}
+              shownCount={movies.length}
+              sortMode={sortMode}
+              sortOptions={SORT_OPTIONS}
               view={browseView}
             />
           }
@@ -972,6 +1072,9 @@ export function App() {
               actressIndex={movieActressIndex}
               density={density}
               gentleUnlocked={appState?.gentleUnlocked ?? false}
+              onBatchRelink={handleBatchRelink}
+              onBatchReject={handleBatchReject}
+              onBatchRename={handleBatchRename}
               gridColumns={gridColumns}
               gridRef={gridRef as React.RefObject<HTMLDivElement>}
               groupCopies={groupCopies}
@@ -1162,6 +1265,23 @@ export function App() {
           onEditDisplayName={() => {
             setDisplayNameDialog({ movie: contextMenu.movie });
             setContextMenu(null);
+          }}
+          onTrimMovie={() => {
+            setTrimDialog({ movie: contextMenu.movie });
+            setContextMenu(null);
+          }}
+        />
+      )}
+
+      {trimDialog && (
+        <TrimMovieDialog
+          movie={trimDialog.movie}
+          onClose={() => setTrimDialog(null)}
+          onTrim={async (options) => {
+            if (!desktopApi) throw new Error("Unavailable outside the app.");
+            const result = await desktopApi.trimMovie(trimDialog.movie.id, options);
+            await refreshMovies();
+            return result;
           }}
         />
       )}

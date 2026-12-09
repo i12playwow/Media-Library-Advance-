@@ -1,4 +1,5 @@
-import type { ActressMetadataRescanSummary, LibraryMoveResult, FtsHealth, RelinkMissingResult } from "../../shared/contracts";
+import type { ActressMetadataRescanSummary, BatchRelinkResult, DuplicateAutoResolveResult, LibraryMoveResult, FtsHealth, RelinkMissingResult } from "../../shared/contracts";
+import type { SortMode } from "../../shared/librarySort";
 import type {
   AppShellState,
   BackupManifestResult,
@@ -47,9 +48,9 @@ import type {
   SubtitleScanResult,
   MediaProcessingQueueState,
   MediaJobEnqueueResult,
-  SubtitleQueueOptions
+  SubtitleQueueOptions,
+  TrimMovieResult
 } from "../../shared/contracts";
-
 declare global {
   interface Window {
       deviceShare: {
@@ -85,7 +86,7 @@ declare global {
       pickScanFolder: (options: ScanAutomationOptions) => Promise<ScanSummary>;
       getLibraryViewMode: () => "all" | "normal" | "gentle";
       setLibraryViewMode: (mode: "normal" | "gentle") => void;
-      listMovies: (query?: string, limit?: number, offset?: number) => Promise<MovieRecord[]>;
+      listMovies: (query?: string, limit?: number, offset?: number, sortMode?: SortMode) => Promise<MovieRecord[]>;
       countMovies: (query?: string) => Promise<number>;
       countMoviesByMode: (query?: string) => Promise<MovieModeCounts>;
       linkActressMovies: (name: string, ids: string[]) => Promise<{ name: string; updated: string[]; failed: Array<{ id: string; error: string }> }>;
@@ -99,12 +100,14 @@ declare global {
       sweepMissingMovies: () => Promise<MovieRecord[]>;
       forgetMissingMovie: (movieId: string) => Promise<{ deleted: boolean }>;
       relinkMissingMovie: (movieId: string) => Promise<RelinkMissingResult>;
+      batchRelinkMissingMovies: (ids: string[]) => Promise<BatchRelinkResult>;
       getFtsHealth: () => Promise<FtsHealth>;
       rebuildFtsIndex: () => Promise<boolean>;
       listAllMovies: () => Promise<MovieRecord[]>;
       ensureMoviePosters: (movieIds: string[]) => Promise<PosterBackfillSummary>;
       refreshMoviePosters: (movieIds: string[]) => Promise<PosterBackfillSummary>;
       backfillMissingPosters: () => Promise<PosterBackfillSummary>;
+      trimMovie: (movieId: string, options: { startSeconds?: number; endSeconds?: number | null; crf?: number }) => Promise<TrimMovieResult>;
       scanLibraries: (options?: ScanAutomationOptions) => Promise<ScanSummary>;
       cancelScan: () => Promise<void>;
       addLibraryRoot: (mode: LibraryMode) => Promise<AppShellState>;
@@ -144,6 +147,7 @@ declare global {
       onScanProgress: (handler: (progress: ScanProgress) => void) => () => void;
       onGentleUnlockResult: (handler: (result: { ok: boolean; message: string }) => void) => () => void;
       resolveDuplicate: (keepPath: string, deletePaths: string[]) => Promise<{ deleted: number; blocked: number; failed: Array<{ path: string; error: string }> }>;
+      autoResolveAffectedDuplicates: (ids: string[]) => Promise<DuplicateAutoResolveResult>;
       addSubtitleDir: () => Promise<AppShellState>;
       removeSubtitleDir: (dir: string) => Promise<AppShellState>;
       scanSubtitleDirs: () => Promise<SubtitleScanResult>;

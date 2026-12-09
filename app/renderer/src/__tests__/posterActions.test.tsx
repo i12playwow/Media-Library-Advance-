@@ -73,6 +73,38 @@ describe("select missing posters", () => {
     expect(props.setStatusMessage).toHaveBeenLastCalledWith("103 titles without posters selected across the library.");
   });
 
+  it("selects catalog rows whose source file is gone, and reports why they cannot be regenerated", async () => {
+    const presentNoPoster = movie("present");
+    const gone = { ...movie("gone"), sourceMissing: true };
+    const props = selectionProps();
+    vi.mocked(props.desktopApi.listAllMovies).mockResolvedValue([presentNoPoster, gone]);
+    const { result } = renderHook(() => useLibraryActions(props));
+
+    await act(() => result.current.selectMissingPosterTitles());
+
+    expect(props.setSelectedIds).toHaveBeenCalledWith(["present", "gone"]);
+    expect(props.setStatusMessage).toHaveBeenLastCalledWith(
+      "2 titles without posters selected across the library. 1 of them has a missing source file."
+    );
+  });
+
+  it("does not claim the library is complete when every posterless row has a missing source", async () => {
+    const archived = Array.from({ length: 3 }, (_, index) => ({
+      ...movie(`archived-${index}`),
+      sourceMissing: true,
+    }));
+    const props = selectionProps();
+    vi.mocked(props.desktopApi.listAllMovies).mockResolvedValue(archived);
+    const { result } = renderHook(() => useLibraryActions(props));
+
+    await act(() => result.current.selectMissingPosterTitles());
+
+    expect(props.setSelectedIds).toHaveBeenCalledWith(["archived-0", "archived-1", "archived-2"]);
+    expect(props.setStatusMessage).toHaveBeenLastCalledWith(
+      "3 titles without posters selected across the library. 3 of them have a missing source file."
+    );
+  });
+
   it("clears the previous selection when every returned title has a poster", async () => {
     const props = selectionProps({ selectedIds: ["old"] });
     vi.mocked(props.desktopApi.listAllMovies).mockResolvedValue([movie("ready", "poster.jpg")]);

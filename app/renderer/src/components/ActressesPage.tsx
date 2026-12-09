@@ -416,9 +416,16 @@ export function ActressesPage({
                 )}
               </div>
               <div className="actress-detail-copy">
-                <h3>{active.name}</h3>
+                <div className="actress-detail-title-row">
+                  <h3>{active.name}</h3>
+                  <span
+                    className="actress-detail-count"
+                    title={tr("actress.libraryTitles", { count: active.count })}
+                  >
+                    {active.count} {tr(active.count === 1 ? "actress.moviesOne" : "actress.moviesMany", { count: active.count })}
+                  </span>
+                </div>
                 <p className="subtle">
-                  {active.count === 1 ? tr("actress.moviesOne") : tr("actress.moviesMany", { count: active.count })} ·{" "}
                   {regionLabel(active.region)} · {active.studio}
                 </p>
                 <div className="actress-detail-chips">
@@ -598,6 +605,12 @@ export function ActressesPage({
                 aria-label={tr("actress.openProfile", { name: entry.name })}
               >
                 <div className="actress-photo">
+                  <span
+                    className="actress-total-badge"
+                    title={tr("actress.libraryTitles", { count: entry.count })}
+                  >
+                    {entry.count} {tr(entry.count === 1 ? "actress.moviesOne" : "actress.moviesMany", { count: entry.count })}
+                  </span>
                   <div className="actress-avatar">
                     {entry.posterUrl ? (
                       <img className="actress-avatar-img" src={entry.posterUrl} alt={entry.name} loading="lazy" decoding="async" />
@@ -614,9 +627,16 @@ export function ActressesPage({
                   </div>
                   <div className="actress-overlay">
                     <strong className="actress-name">{entry.name}</strong>
-                    <span className="actress-count">{tr("actress.libraryTitles", { count: entry.count })}</span>
-                    <span className="actress-count actress-meta-line">
-                      {entry.name === "Unknown" ? tr("actress.noNameMetadata") : regionLabel(entry.region)}
+                    <span className="actress-card-meta" title={tr("actress.libraryTitles", { count: entry.count })}>
+                      {[
+                        entry.name === "Unknown"
+                          ? tr("actress.noNameMetadata")
+                          : entry.region !== "Unknown"
+                            ? regionLabel(entry.region)
+                            : "",
+                        entry.studio && !/^(?:unknown|unknown studio)$/i.test(entry.studio) ? entry.studio : "",
+                        entry.tag && !/^(?:unknown|normal|gentle)$/i.test(entry.tag) ? entry.tag : "",
+                      ].filter(Boolean).join(" · ")}
                     </span>
                   </div>
                 </div>

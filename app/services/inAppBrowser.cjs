@@ -20,6 +20,37 @@ const SEARCH_URLS = {
   startpage: 'https://www.startpage.com/sp/search?query='
 };
 
+// Cloudflare's browser challenge reloads with a fresh __cf_chl_rt_tk token on
+// every attempt. Recording those URLs as history entries produced 49 near-
+// identical "Just a moment..." rows for one supjav.com page, so challenge URLs
+// are normalised and excluded from history. After a few attempts in one minute
+// the browser stops the loop and offers a system-browser fallback instead.
+const CHALLENGE_TOKEN = '__cf_chl_rt_tk';
+const CHALLENGE_LIMIT = 4;
+const CHALLENGE_WINDOW_MS = 60_000;
+const CHALLENGE_TITLES = new Set(['just a moment...', 'attention required! | cloudflare']);
+
+function isChallengeUrl(url) {
+  if (typeof url !== 'string') return false;
+  return new RegExp(`[?&]${CHALLENGE_TOKEN}=`).test(url);
+}
+
+function stripChallengeToken(url) {
+  if (typeof url !== 'string' || !isChallengeUrl(url)) return url;
+  try {
+    const parsed = new URL(url);
+    parsed.searchParams.delete(CHALLENGE_TOKEN);
+    if (!parsed.searchParams.toString()) parsed.search = '';
+    return parsed.href;
+  } catch {
+    return url.replace(/([?&])__cf_chl_rt_tk=[^&#]*/g, '').replace(/[?&]$/, '');
+  }
+}
+
+function isChallengeTitle(title) {
+  return CHALLENGE_TITLES.has(String(title || '').trim().toLowerCase());
+}
+
 // Chrome UA with the Electron/brave tokens stripped: sites that sniff for
 // Chromium serve their normal layout instead of a "browser not supported"
 // page, and the app's own branding never leaks into requests.
@@ -144,6 +175,26 @@ function createInAppBrowser({ app, BrowserWindow, WebContentsView, ipcMain, sess
 
   function activeTab() { return tabs.find(tab => tab.id === activeId) ?? null; }
 
+  /** Stops a Cloudflare challenge that reissues __cf_chl_rt_tk forever. */
+  function recordChallenge(tab, page, view) {
+    const now = Date.now();
+    if (!tab.challengeFirstAt || now - tab.challengeFirstAt > CHALLENGE_WINDOW_MS) {
+      tab.challengeFirstAt = now;
+      tab.challengeHits = 0;
+      tab.challengeBlocked = false;
+    }
+    tab.challengeHits += 1;
+    if (tab.challengeHits < CHALLENGE_LIMIT) return false;
+    tab.challengeBlocked = true;
+    try { page.stop(); } catch { /* page already gone */ }
+    if (tab.id === activeId) {
+      notice = 'This site is stuck on a Cloudflare check. Use the browser menu → Open in system browser, or try again later.';
+      view.setVisible(false);
+      publish();
+    }
+    return true;
+  }
+
   function settingsFor(origin) {
     const current = settings.get();
     const host = hostOf(origin);
@@ -240,15 +291,18 @@ function createInAppBrowser({ app, BrowserWindow, WebContentsView, ipcMain, sess
       if (!/^https?:\/\//i.test(url)) return;
       // A new document means the previous page's sniffed media list is stale.
       mediaSniffer?.forget(page.getWebContentsId?.() ?? page.webContentsId);
-      tab.address = url;
+      const challenge = isChallengeUrl(url);
+      const cleanUrl = stripChallengeToken(url);
+      tab.address = cleanUrl;
       tab.title = page.getTitle?.() || tab.title;
-      if (tab.id === activeId) { address = url; notice = ''; }
-      view.setVisible(tab.id === activeId && !showingDownloads);
+      if (tab.id === activeId) { address = cleanUrl; notice = ''; }
+      const stopped = challenge && recordChallenge(tab, page, view);
+      view.setVisible(tab.id === activeId && !showingDownloads && !stopped);
       applyZoom(tab);
       if (tab.id === activeId) {
-        // Private tabs never enter history — that is the whole point of them.
-        if (!tab.private) library.recordVisit(url, tab.title);
-        publish();
+        // Challenge tokens and private tabs never enter history.
+        if (!tab.private && !challenge) library.recordVisit(cleanUrl, tab.title);
+        if (!stopped) publish();
       }
     };
     page.on('did-navigate', navigated);
@@ -257,8 +311,9 @@ function createInAppBrowser({ app, BrowserWindow, WebContentsView, ipcMain, sess
       tab.title = title;
       if (tab.id === activeId) {
         // Re-record so the history entry picks up the real <title> instead of
-        // the hostname it had at navigation time.
-        if (!tab.private) library.recordVisit(tab.address, title);
+        // the hostname it had at navigation time. Cloudflare's interstitial
+        // titles are not real pages and must not become history entries.
+        if (!tab.private && !isChallengeTitle(title)) library.recordVisit(tab.address, title);
         publish();
       }
     });
@@ -306,7 +361,14 @@ function createInAppBrowser({ app, BrowserWindow, WebContentsView, ipcMain, sess
   function createTab(url, options = {}) {
     const browserSession = options.session ?? session.fromPartition('persist:mla-web-browser');
     const view = new WebContentsView({ webPreferences: {
-      sandbox: true, nodeIntegration: false, contextIsolation: true, session: browserSession
+      sandbox: true,
+      nodeIntegration: false,
+      // Cloudflare compares navigator.userAgentData with Sec-CH-UA. The page
+      // preload has to run in the main world to replace Electron's UAData
+      // before site scripts execute; no IPC bridge is exposed to the page.
+      contextIsolation: false,
+      preload: path.join(app.getAppPath(), 'dist/services/webPagePreload.cjs'),
+      session: browserSession
     } });
     const tab = {
       id: nextTabId++,
@@ -422,12 +484,26 @@ function createInAppBrowser({ app, BrowserWindow, WebContentsView, ipcMain, sess
   // handler having to be re-installed (onBeforeSendHeaders only fires once
   // registered, so re-registering is both pointless and racy).
   function applyPrivacyHeaders(browserSession) {
+    const version = (browserUserAgent(app).match(/Chrome\/([\d.]+)/) || [])[1] || '120.0.0.0';
+    const major = version.split('.')[0];
+    const chromeBrands = `"Google Chrome";v="${major}", "Chromium";v="${major}", "Not?A_Brand";v="24"`;
     try {
       browserSession.webRequest.onBeforeSendHeaders({ urls: ['http://*/*', 'https://*/*'] }, (details, callback) => {
         const prefs = settings.get();
         const headers = details.requestHeaders;
         if (prefs.sendDoNotTrack) headers.DNT = '1';
         if (prefs.blockThirdPartyCookies) headers['Sec-GPC'] = '1';
+        // Keep HTTP client hints consistent with the Chrome-shaped UA and
+        // navigator.userAgentData supplied by webPagePreload.cjs. Otherwise
+        // Cloudflare sees "Electron" hints and keeps reissuing its challenge.
+        headers['Sec-CH-UA'] = chromeBrands;
+        headers['Sec-CH-UA-Full-Version-List'] =
+          `"Google Chrome";v="${version}", "Chromium";v="${version}", "Not?A_Brand";v="24.0.0.0"`;
+        headers['Sec-CH-UA-Arch'] = 'x86';
+        headers['Sec-CH-UA-Bitness'] = '64';
+        headers['Sec-CH-UA-Mobile'] = '?0';
+        headers['Sec-CH-UA-Platform'] = '"Windows"';
+        headers['Sec-CH-UA-Platform-Version'] = '"10.0.0"';
         callback({ requestHeaders: headers });
       });
     } catch { /* session torn down */ }
@@ -700,6 +776,24 @@ ${body}
         openPanel(settingsHtml());
         return true;
       }
+      case 'openExternal': {
+        // Cloudflare and other bot checks can refuse an embedded Chromium
+        // session even when the same site works in the system browser.
+        const target = webUrl(typeof value === 'string' && value ? value : (current?.address ?? ''));
+        if (!target) {
+          notice = 'Open a website first, then use Open in system browser.';
+          publish();
+          return false;
+        }
+        try {
+          await shell.openExternal(target);
+          return true;
+        } catch {
+          notice = 'The system browser could not be opened.';
+          publish();
+          return false;
+        }
+      }
 
       // ── Downloads (unchanged surface) ─────────────────────────────────────
       case 'findDownloadLinks': {
@@ -818,6 +912,7 @@ ${body}
     settings = createBrowserSettings({ app });
     library = createBrowserLibrary({ app });
     const browserSession = session.fromPartition('persist:mla-web-browser');
+    browserSession.setUserAgent(browserUserAgent(app));
     browserSession.setPermissionCheckHandler(() => false);
     browserSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
     const preferences = { sandbox: true, nodeIntegration: false, contextIsolation: true };
@@ -914,4 +1009,12 @@ ${body}
   return { open, _internals: { createTab, closeTab, activateTab, settingsFor, zoomFor, looksLikeSearch, findInPage } };
 }
 
-module.exports = { createInAppBrowser, browserUserAgent, looksLikeSearch, popupDisposition };
+module.exports = {
+  createInAppBrowser,
+  browserUserAgent,
+  looksLikeSearch,
+  popupDisposition,
+  isChallengeUrl,
+  stripChallengeToken,
+  isChallengeTitle
+};
