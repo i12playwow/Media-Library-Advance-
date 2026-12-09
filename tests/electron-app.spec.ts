@@ -31,9 +31,12 @@ test("Electron app smoke flow covers library, gentle toggle, player, and theme p
     await expect(page.getByLabel("Gentle on")).toBeVisible();
     // Unlocking alone is not enough: the library shows one mode at a time
     // (Normal/Gentle switch), so the Gentle view must be selected explicitly.
-    await page.getByRole("button", { name: "Gentle library" }).click();
+    // The switch also appears in the dock as a compact copy ("Switch library"
+    // group) sharing one state; scope to the header switch's own group.
+    const headerSwitch = page.getByRole("group", { name: "Library switch" });
+    await headerSwitch.getByRole("button", { name: "Gentle library" }).click();
     await expect(page.locator(".movie-tile").filter({ hasText: "Gentle Feature" }).first()).toBeVisible();
-    await page.getByRole("button", { name: "Normal library" }).click();
+    await headerSwitch.getByRole("button", { name: "Normal library" }).click();
     await expect(page.locator(".movie-tile").filter({ hasText: "Zeta Feature" }).first()).toBeVisible();
 
     await page.locator(".movie-tile").filter({ hasText: "Zeta Feature" }).first().click({ button: "right" });
@@ -42,6 +45,10 @@ test("Electron app smoke flow covers library, gentle toggle, player, and theme p
     // movie title is asserted on that window's now-playing header.
     const playerWindow = await app.waitForEvent("window");
     await expect(playerWindow.locator(".player-pick-title")).toHaveText("Zeta Feature");
+    // The frameless player hides its chrome (opacity 0, pointer-events: none)
+    // until the mouse is over it, and Playwright hit-tests before moving the
+    // mouse — so hover first to reveal the topbar, then click.
+    await playerWindow.locator(".player-page").hover();
     await playerWindow.getByRole("button", { name: "Subtitles", exact: true }).click();
     await expect(playerWindow.locator("#player-sub-search-query")).toHaveValue("ZZZ-001");
 

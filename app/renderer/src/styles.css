@@ -372,6 +372,14 @@ code {
   gap: 0.6rem;
 }
 
+/* In the detached player the content has no top padding, so the strip would
+   sit directly on the player topbar and its drag region would swallow every
+   click on the Subtitles button. The player window drags via its own
+   .player-window-bar instead. */
+.detached-player .window-drag-strip {
+  display: none;
+}
+
 /* Panels stay mounted after their first visit (PageSlot) so switching is
    instant. Hidden slots are display:none, so the browser skips their layout
    and paint; `content-visibility` keeps a just-revealed long grid from

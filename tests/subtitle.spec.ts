@@ -38,6 +38,10 @@ test("Subtitle search is auto-filled with the detected DVD ID and stays editable
     const playerWindow = await app.waitForEvent("window");
     await expect(playerWindow.locator(".player-pick-title")).toHaveText("Zeta Feature");
 
+    // The frameless player hides its chrome (opacity 0, pointer-events: none)
+    // until the mouse is over it, and Playwright hit-tests before moving the
+    // mouse — so hover first to reveal the topbar, then click.
+    await playerWindow.locator(".player-page").hover();
     await playerWindow.getByRole("button", { name: "Subtitles", exact: true }).click();
 
     const searchInput = playerWindow.locator("#player-sub-search-query");
