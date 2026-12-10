@@ -1,5 +1,28 @@
 # Release 2.5.x
 
+## 2.5.3 — trim, batch operations, sort modes, browser hardening
+
+In-app browser (see `docs/browser.md`):
+
+- **Cloudflare challenge handling** — challenge URLs (`__cf_chl_rt_tk`) and interstitial titles are detected, challenge tokens stripped from the URL, and a tab stops retrying after 4 attempts / 60 seconds.
+- **Chrome-shaped client hints** — page preload injects `navigator.userAgentData` with matching `Sec-CH-UA` headers to reduce challenge false-positives.
+- **Open in system browser** — new context-menu command on any tab.
+- Media protocol rewrite: CORS + HTTP Range support with `crossOrigin="anonymous"`, so videos and posters load from the local catalog correctly.
+
+Library:
+
+- **Trim in place** — trim a movie from the player (`movies:trim`, `TrimMovieDialog`), with catalog/backup handling.
+- **Batch relink / reject / rename** — the selection bar offers batch relink of missing sources (one folder, unambiguous same-name matches only), batch reject, and rename-from-JAVDatabase; affected duplicate rows are auto-resolved afterward.
+- **Catalog duplicate groups** — `findCatalogDuplicateGroups` detects duplicate rows and auto-resolves where safe (deletion still uses the guarded identity checks in `duplicateResolution.ts`).
+- **Four new sort modes** — new-to-old, actress-unknown-first, import-new-to-old, random; dispatched through the shared `movieOrderBy()` (SQL and client parity).
+- **Go-to-top button** and portrait-video skip hardening; poster capture fixes.
+
+Tooling: ABI guard infrastructure (`ensure-electron-abi.cjs` conditional heal, `guard-dev-not-running.cjs` rule 3b advisory, drill legs) — details in `docs/testing.md`.
+
+Validation: 425/425 Vitest tests (46 files); `tsc` clean on both configs; 4/4 Playwright e2e; `scripts/smoke-browser.cjs` full pass with no console errors; Node ABI gate green.
+
+Installer: `dist_electron/MediaLibrary-Plus-Setup-2.5.3.exe` — 202,474,218 bytes, SHA-256 `bafd815670f78d5cdcd894bfdfd6ed9acb00e7074e7ffc2de604b88ece592cc9`.
+
 ## 2.5.2 — metadata sources
 
 Online metadata provider chain is now `javdatabase → javdb → javbus → javmenu → av-wiki → javmodel → ThePornDB (token only) → IMDb → TMDB`.
