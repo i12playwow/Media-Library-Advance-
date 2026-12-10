@@ -1,7 +1,7 @@
 import { _electron as electron, expect, test } from "@playwright/test";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { createProfile } from "../helpers/profile";
+import { closeApp, createProfile } from "../helpers/profile";
 
 // The unverified-fallback story, end to end in the REAL app: the renderer
 // never reads GUARDS-LOG.md itself — main verifies the chain at read time
@@ -78,7 +78,7 @@ test("A tampered guards log turns the Settings card unverified through the real 
       // shutdown; the finally block below makes it unconditional anyway.
       await fs.writeFile(LOG_PATH, originalLog, "utf8");
     } finally {
-      await app.close();
+      await closeApp(app);
     }
 
     // ── Phase 4: a fresh app, fresh bridge, restored chain ────────────────
@@ -91,7 +91,7 @@ test("A tampered guards log turns the Settings card unverified through the real 
       await expect(card.getByText("verified", { exact: true })).toBeVisible();
       await expect(card.getByText(new RegExp(`Chained segments: ${counts.segments}`))).toBeVisible();
     } finally {
-      await relaunched.close();
+      await closeApp(relaunched);
     }
   } finally {
     // Unconditional: even a crashed run must not leave a tampered log on

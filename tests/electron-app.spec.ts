@@ -1,6 +1,6 @@
 import { _electron as electron, expect, test } from "@playwright/test";
 import fs from "node:fs/promises";
-import { createProfile, toggleGentle } from "./helpers/profile";
+import { closeApp, createProfile, toggleGentle } from "./helpers/profile";
 
 test("Electron app smoke flow covers library, gentle toggle, player, and theme persistence", async () => {
   const profile = await createProfile();
@@ -58,7 +58,7 @@ test("Electron app smoke flow covers library, gentle toggle, player, and theme p
     await page.getByRole("button", { name: "Save theme" }).click();
     await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
   } finally {
-    await app.close();
+    await closeApp(app);
   }
 
   const relaunched = await electron.launch({
@@ -74,7 +74,7 @@ test("Electron app smoke flow covers library, gentle toggle, player, and theme p
     await expect(page.locator(".movie-tile").filter({ hasText: "Gentle Feature" })).toHaveCount(0);
     await expect(page.getByLabel("Gentle off")).toBeVisible();
   } finally {
-    await relaunched.close();
+    await closeApp(relaunched);
     profile.database.close();
     await fs.rm(profile.userDataDir, { recursive: true, force: true });
   }

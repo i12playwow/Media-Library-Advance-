@@ -2,10 +2,11 @@ import { DatabaseSync } from "node:sqlite";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import type { Page } from "@playwright/test";
+import type { ElectronApplication, Page } from "@playwright/test";
 
 // Shared e2e helpers: a throwaway app profile (temp userData dir with a
-// pre-seeded SQLite database and media files) and the gentle-mode toggle.
+// pre-seeded SQLite database and media files), the gentle-mode toggle, and a
+// teardown-safe app close.
 //
 // The schema here intentionally matches DatabaseClient.migrate()'s
 // CREATE TABLE IF NOT EXISTS statements, so the app opens this database
@@ -15,6 +16,24 @@ export async function toggleGentle(page: Page): Promise<void> {
   // The gentle toggle lives on the configured in-app shortcut (default
   // Ctrl+Alt+D — see AppTopBar's hint and useKeyboardShortcuts' handler).
   await page.keyboard.press("Control+Alt+KeyD");
+}
+
+// electronApplication.close() waits for the process to exit, and on slow
+// shared runners it occasionally hangs past Playwright's worker-teardown
+// budget (the whole job then fails even when every test passed). Bound the
+// graceful close and fall back to a hard kill — for test profiles either way
+// is fine.
+export async function closeApp(app: ElectronApplication, ms = 20000): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<"timeout">(resolve => {
+    timer = setTimeout(() => resolve("timeout"), ms);
+  });
+  try {
+    const outcome = await Promise.race([app.close().then(() => "closed" as const), timeout]);
+    if (outcome === "timeout") app.process().kill();
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export async function createProfile() {

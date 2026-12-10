@@ -60,6 +60,19 @@ jobs:
             throw "Expected installer was not produced: $installer"
           }
 
+          # The release may already exist (created by hand or by a re-run of
+          # this workflow after a partial failure). In that case attach the
+          # installer to the existing release instead of failing.
+          gh release view $tag > $null 2>&1
+          if ($LASTEXITCODE -eq 0) {
+            Write-Host "Release $tag already exists; uploading the installer as an asset."
+            gh release upload $tag $installer --clobber
+            if ($LASTEXITCODE -ne 0) {
+              throw "GitHub release asset upload failed with exit code $LASTEXITCODE."
+            }
+            exit 0
+          }
+
           gh release create $tag $installer --title "MediaLibrary Plus $version" --generate-notes
           if ($LASTEXITCODE -ne 0) {
             throw "GitHub release creation failed with exit code $LASTEXITCODE."

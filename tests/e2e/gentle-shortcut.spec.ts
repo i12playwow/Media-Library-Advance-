@@ -1,6 +1,6 @@
 import { _electron as electron, expect, test } from "@playwright/test";
 import fs from "node:fs/promises";
-import { createProfile } from "../helpers/profile";
+import { closeApp, createProfile } from "../helpers/profile";
 
 // The unlock-shortcut field must persist the same value it advertises: an
 // empty (or whitespace-only) draft falls back to Ctrl+Alt+D rather than
@@ -38,7 +38,7 @@ test("saving an empty unlock shortcut stores the default and keeps the status re
       await expect(shortcutInput).toHaveValue("Ctrl+Alt+D");
       await expect(status).toHaveText("Saved!");
     } finally {
-      await app.close();
+      await closeApp(app);
     }
 
     const row = profile.database

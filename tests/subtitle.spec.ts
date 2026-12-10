@@ -1,6 +1,6 @@
 import { _electron as electron, expect, test } from "@playwright/test";
 import fs from "node:fs/promises";
-import { createProfile, toggleGentle } from "./helpers/profile";
+import { closeApp, createProfile, toggleGentle } from "./helpers/profile";
 
 // Subtitle flow in the built-in player: the search input auto-fills with the
 // detected DVD ID from the movie's metadata, is editable, and drives the
@@ -54,7 +54,7 @@ test("Subtitle search is auto-filled with the detected DVD ID and stays editable
     // The local .srt seeded for this movie is offered in the panel.
     await expect(playerWindow.locator(".player-sub-item").filter({ hasText: "en" }).first()).toBeVisible();
   } finally {
-    await app.close();
+    await closeApp(app);
     profile.database.close();
     await fs.rm(profile.userDataDir, { recursive: true, force: true });
   }
