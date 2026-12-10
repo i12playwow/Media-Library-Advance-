@@ -285,6 +285,14 @@ function createInAppBrowser({ app, BrowserWindow, WebContentsView, ipcMain, sess
     try { tab.page.setZoomFactor(Math.min(5, Math.max(0.25, factor))); } catch { /* page closing */ }
   }
 
+  function goBack(tab = activeTab()) {
+    if (tab?.page && !tab.page.isDestroyed() && tab.page.navigationHistory.canGoBack()) tab.page.navigationHistory.goBack();
+  }
+
+  function goForward(tab = activeTab()) {
+    if (tab?.page && !tab.page.isDestroyed() && tab.page.navigationHistory.canGoForward()) tab.page.navigationHistory.goForward();
+  }
+
   function bindPageEvents(tab) {
     const { page, view } = tab;
     const navigated = (_event, url) => {
@@ -344,6 +352,14 @@ function createInAppBrowser({ app, BrowserWindow, WebContentsView, ipcMain, sess
         final: Boolean(result.finalUpdate)
       };
       publish();
+    });
+    // Alt+Left / Alt+Right walk the tab's history while the page itself has
+    // keyboard focus. The toolbar window handles the same keys in browser.js
+    // for when the chrome has focus.
+    page.on('before-input-event', (event, input) => {
+      if (input.type !== 'keyDown' || !input.alt || input.control || input.meta) return;
+      if (input.key === 'ArrowLeft') { event.preventDefault(); goBack(tab); }
+      else if (input.key === 'ArrowRight') { event.preventDefault(); goForward(tab); }
     });
     page.setWindowOpenHandler(({ url }) => {
       const disposition = popupDisposition(url, tabs.length);
@@ -705,8 +721,8 @@ ${body}
         for (const tab of [...tabs]) if (tab.id !== activeId) closeTab(tab.id);
         return;
       }
-      case 'back': if (page.navigationHistory.canGoBack()) page.navigationHistory.goBack(); return;
-      case 'forward': if (page.navigationHistory.canGoForward()) page.navigationHistory.goForward(); return;
+      case 'back': goBack(); return;
+      case 'forward': goForward(); return;
       case 'reload':
         if (address) {
           if (page.isLoadingMainFrame()) page.stop();
@@ -860,6 +876,16 @@ ${body}
       default:
         return undefined;
     }
+  });
+
+  // Mouse back / forward buttons from the page preload. The handler rejects
+  // anything that is not one of the browser's own tab pages, so a page cannot
+  // drive navigation of another tab or of the chrome window.
+  ipcMain.on('browser:mouse-nav', (event, direction) => {
+    const tab = tabs.find(item => item.page === event.sender);
+    if (!tab) return;
+    if (direction === 'back') goBack(tab);
+    else if (direction === 'forward') goForward(tab);
   });
 
   function settingsHtml() {

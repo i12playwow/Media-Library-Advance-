@@ -79,3 +79,42 @@ test('page preload exposes Chrome-shaped UAData before site scripts run', () => 
     assert.equal(values.fullVersionList[0].version, '123.0.1.2');
   });
 });
+
+test('page preload forwards mouse back/forward buttons over a one-way channel', () => {
+  const source = fs.readFileSync(
+    path.join(__dirname, '../app/services/webPagePreload.cjs'), 'utf8'
+  );
+  const navigator = { userAgent: 'Mozilla/5.0 Chrome/123.0.1.2 Safari/537.36' };
+  const sent = [];
+  const listeners = {};
+  const ipcRenderer = {
+    send: (channel, payload) => sent.push([channel, payload])
+  };
+  const window = {
+    Navigator: { prototype: {} },
+    navigator,
+    addEventListener: (type, handler) => { listeners[type] = handler; }
+  };
+  vm.runInNewContext(source, { window, navigator, Promise, require: () => ({ ipcRenderer }) });
+
+  const mousedown = listeners.mousedown;
+  assert.equal(typeof mousedown, 'function', 'preload registers a mousedown listener');
+  mousedown({ button: 3 });
+  mousedown({ button: 4 });
+  mousedown({ button: 1 }); // middle click must be ignored
+  mousedown({ button: 0 }); // left click must be ignored
+  assert.deepEqual(sent, [
+    ['browser:mouse-nav', 'back'],
+    ['browser:mouse-nav', 'forward']
+  ]);
+});
+
+test('page preload still installs UAData when electron IPC is unavailable', () => {
+  const source = fs.readFileSync(
+    path.join(__dirname, '../app/services/webPagePreload.cjs'), 'utf8'
+  );
+  const navigator = { userAgent: 'Mozilla/5.0 Chrome/123.0.1.2 Safari/537.36' };
+  const window = { Navigator: { prototype: {} }, navigator };
+  vm.runInNewContext(source, { window, navigator, Promise, require: () => { throw new Error('no ipc'); } });
+  assert.equal(navigator.userAgentData.brands[0].brand, 'Google Chrome');
+});

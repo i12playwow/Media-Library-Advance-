@@ -358,6 +358,10 @@ document.addEventListener('keydown', event => {
   if (!mod) {
     // F9 toggles reader mode, matching the menu accelerator.
     if (event.key === 'F9') { event.preventDefault(); void command('reader'); }
+    // Alt+Left / Alt+Right walk back / forward, matching the page-side
+    // before-input-event handler for when the page has focus instead.
+    else if (event.altKey && event.key === 'ArrowLeft') { event.preventDefault(); void command('back'); }
+    else if (event.altKey && event.key === 'ArrowRight') { event.preventDefault(); void command('forward'); }
     return;
   }
   if (key === 't') { event.preventDefault(); void command(event.shiftKey ? 'newPrivateTab' : 'newTab'); }

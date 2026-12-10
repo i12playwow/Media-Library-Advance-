@@ -7,10 +7,24 @@
 // so the challenge never settles and the page keeps reloading with a fresh
 // __cf_chl_rt_tk token. This preload runs in the page's main world before any
 // site script and exposes a Chrome-shaped UAData object. It deliberately does
-// not expose any IPC bridge: the browser command handler already rejects
-// messages from page webContents.
+// not expose any IPC bridge to the page: the only channel use is the one-way
+// mouse-back/forward notification below, and the main-process handler for it
+// validates that the sender is one of the browser's own tab pages.
 (() => {
   try {
+    // The page views are sandboxed, so this preload gets ipcRenderer even
+    // though the page itself does not. Chromium delivers the mouse's back /
+    // forward buttons (XButton1 / XButton2) as mousedown button 3 / 4 but
+    // Electron does not wire them to history navigation, so forward them and
+    // let the main process move the sending tab's history.
+    let ipcRenderer = null;
+    try { ({ ipcRenderer } = require('electron')); } catch { /* unavailable */ }
+    if (ipcRenderer) {
+      window.addEventListener('mousedown', event => {
+        if (event.button === 3) ipcRenderer.send('browser:mouse-nav', 'back');
+        else if (event.button === 4) ipcRenderer.send('browser:mouse-nav', 'forward');
+      }, true);
+    }
     const ua = navigator.userAgent || '';
     const version = (ua.match(/Chrome\/([\d.]+)/) || [])[1];
     if (!version) return;

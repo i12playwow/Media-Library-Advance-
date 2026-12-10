@@ -21,7 +21,7 @@ Wallet/crypto and VPN are deliberately out of scope.
 | --- | --- |
 | Shields | Three levels (`strict`, `standard`, `off`), per-site overrides, categories for ads, trackers, fingerprinting and scripts, live counters, reset |
 | Privacy | Third-party cookie signalling (`Sec-GPC`), Do Not Track, permissions denied for every origin, per-tab private partitions, clear-on-exit |
-| Browsing | Tabs (12 max), private tabs, duplicate, close others, home, address-or-search input, search-engine choice, HTTPS upgrade; page-opened HTTP(S) tabs are captured in-app and activated automatically |
+| Browsing | Tabs (12 max), private tabs, duplicate, close others, home, address-or-search input, search-engine choice, HTTPS upgrade; page-opened HTTP(S) tabs are captured in-app and activated automatically; back/forward via the toolbar buttons, **mouse buttons 4/5** and **Alt+← / Alt+→** |
 | Reading | Zoom (25–500 %, remembered per site), find in page, reader mode |
 | Library | History (2000 entries, de-duplicated per URL), bookmarks (500) |
 | Downloads | Link/video discovery (DOM, meta tags, JSON-LD, inline player scripts, resource timing, plus a per-session network sniffer), queue, pause/resume, verification-aware resume |
@@ -63,7 +63,9 @@ Cloudflare checks that `navigator.userAgentData` agrees with the `Sec-CH-UA*` re
 advertises an `Electron` brand by default, so a challenge can loop forever, reloading with a fresh
 `__cf_chl_rt_tk` token. Page views therefore run `dist/services/webPagePreload.cjs`, which exposes a
 Chrome-shaped UAData object before site scripts execute, and the browser session sends matching client
-hints. No IPC bridge is exposed to page webContents.
+hints. No IPC bridge is exposed to page webContents — the single exception is the one-way
+`browser:mouse-nav` notification the same preload sends for the mouse's back/forward buttons; its
+main-process handler resolves the sending tab by `event.sender` and moves only that tab's history.
 
 Challenge URLs are stripped of `__cf_chl_rt_tk` before being shown in the address bar or recorded in
 history, and "Just a moment..." / "Attention Required!" titles are never recorded as visits. Four
@@ -76,6 +78,8 @@ browser can be opened with the menu's **Open in system browser** action.
   and notification throttling.
 - `tests/browserSettings.test.cjs`, `tests/browserLibrary.test.cjs` — normalisation, clamping, caps,
   de-duplication, corrupt-file fallback, persistence across instances.
+- `tests/inAppBrowser.test.cjs` — popup disposition, challenge detection/normalisation, user agent, and the
+  page preload (Chrome-shaped UAData, mouse back/forward forwarding, graceful behaviour without IPC).
 - `scripts/smoke-browser.cjs` — launches the built app against a scratch profile and drives the real IPC
   surface: zoom, shield levels, find bar, search-vs-address navigation, history contents, preferences
   persistence, tab create/duplicate/private/close-others, and the Ctrl+T / Ctrl+F shortcuts.
