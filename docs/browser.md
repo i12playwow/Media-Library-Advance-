@@ -21,7 +21,7 @@ Wallet/crypto and VPN are deliberately out of scope.
 | --- | --- |
 | Shields | Three levels (`strict`, `standard`, `off`), per-site overrides, categories for ads, trackers, fingerprinting and scripts, live counters, reset |
 | Privacy | Third-party cookie signalling (`Sec-GPC`), Do Not Track, permissions denied for every origin, per-tab private partitions, clear-on-exit |
-| Browsing | Tabs (12 max), private tabs, duplicate, close others, home, address-or-search input, search-engine choice, HTTPS upgrade; page-opened HTTP(S) tabs are captured in-app and activated automatically; back/forward via the toolbar buttons, **mouse buttons 4/5** and **Alt+← / Alt+→** |
+| Browsing | Tabs (12 max), private tabs, duplicate, close others, home, address-or-search input, search-engine choice, HTTPS upgrade; page-opened HTTP(S) tabs are captured in-app and activated automatically; back/forward via the toolbar buttons, **mouse buttons 4/5** and **Alt+← / Alt+→**; tab navigation via **Ctrl+Tab / Ctrl+Shift+Tab** (cycle) and **Ctrl+1..9** (jump, Ctrl+9 = last) |
 | Reading | Zoom (25–500 %, remembered per site), find in page, reader mode |
 | Library | History (2000 entries, de-duplicated per URL), bookmarks (500) |
 | Downloads | Link/video discovery (DOM, meta tags, JSON-LD, inline player scripts, resource timing, plus a per-session network sniffer), queue, pause/resume, verification-aware resume |
@@ -82,4 +82,5 @@ browser can be opened with the menu's **Open in system browser** action.
   page preload (Chrome-shaped UAData, mouse back/forward forwarding, graceful behaviour without IPC).
 - `scripts/smoke-browser.cjs` — launches the built app against a scratch profile and drives the real IPC
   surface: zoom, shield levels, find bar, search-vs-address navigation, history contents, preferences
-  persistence, tab create/duplicate/private/close-others, and the Ctrl+T / Ctrl+F shortcuts.
+  persistence, tab create/duplicate/private/close-others, the Ctrl+T / Ctrl+F shortcuts, and the
+  Ctrl+Tab / Ctrl+Shift+Tab / Ctrl+1..9 tab-navigation shortcuts.

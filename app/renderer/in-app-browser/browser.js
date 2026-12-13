@@ -355,6 +355,14 @@ document.addEventListener('keydown', event => {
   const key = event.key.toLowerCase();
   if (key === 'escape' && menuOpen) { closeMenu(); return; }
   if (key === 'escape' && !findBar.hidden) { hideFind(); return; }
+  // Ctrl+Tab / Ctrl+Shift+Tab cycle tabs, Ctrl+1..9 jump: matched on the
+  // raw event.key so digit-row keys work on any layout.
+  if (mod && !event.altKey && (key === 'tab' || /^[1-9]$/.test(key))) {
+    event.preventDefault();
+    if (key === 'tab') void command('cycleTab', event.shiftKey ? 'previous' : 'next');
+    else void command('jumpTab', key);
+    return;
+  }
   if (!mod) {
     // F9 toggles reader mode, matching the menu accelerator.
     if (event.key === 'F9') { event.preventDefault(); void command('reader'); }

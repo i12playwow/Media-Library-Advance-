@@ -353,13 +353,30 @@ function createInAppBrowser({ app, BrowserWindow, WebContentsView, ipcMain, sess
       };
       publish();
     });
-    // Alt+Left / Alt+Right walk the tab's history while the page itself has
+    // Alt+Left / Alt+Right walk the tab's history, Ctrl+Tab / Ctrl+Shift+Tab
+    // cycle tabs and Ctrl+1..9 jump to the Nth tab while the page itself has
     // keyboard focus. The toolbar window handles the same keys in browser.js
     // for when the chrome has focus.
     page.on('before-input-event', (event, input) => {
-      if (input.type !== 'keyDown' || !input.alt || input.control || input.meta) return;
-      if (input.key === 'ArrowLeft') { event.preventDefault(); goBack(tab); }
-      else if (input.key === 'ArrowRight') { event.preventDefault(); goForward(tab); }
+      if (input.type !== 'keyDown') return;
+      const mod = input.control || input.meta;
+      if (mod && !input.alt && input.key === 'Tab') {
+        event.preventDefault();
+        if (tabs.length <= 1) return;
+        const index = tabs.findIndex(item => item.id === activeId);
+        const next = tabs[(index + (input.shift ? -1 : 1) + tabs.length) % tabs.length];
+        activateTab(next.id);
+        return;
+      }
+      if (mod && !input.alt && /^[1-9]$/.test(input.key)) {
+        event.preventDefault();
+        const nth = Number(input.key);
+        const target = nth === 9 ? tabs[tabs.length - 1] : tabs[nth - 1];
+        if (target && target.id !== activeId) activateTab(target.id);
+        return;
+      }
+      if (input.alt && !mod && input.key === 'ArrowLeft') { event.preventDefault(); goBack(tab); }
+      else if (input.alt && !mod && input.key === 'ArrowRight') { event.preventDefault(); goForward(tab); }
     });
     page.setWindowOpenHandler(({ url }) => {
       const disposition = popupDisposition(url, tabs.length);
@@ -501,8 +518,37 @@ function createInAppBrowser({ app, BrowserWindow, WebContentsView, ipcMain, sess
   // registered, so re-registering is both pointless and racy).
   function applyPrivacyHeaders(browserSession) {
     const version = (browserUserAgent(app).match(/Chrome\/([\d.]+)/) || [])[1] || '120.0.0.0';
-    const major = version.split('.')[0];
-    const chromeBrands = `"Google Chrome";v="${major}", "Chromium";v="${major}", "Not?A_Brand";v="24"`;
+    const major = parseInt(version.split('.')[0], 10);
+    // Derive the GREASE brand and list order the same way Chromium does
+    // (components/embedder_support/user_agent_utils.cc) so these request
+    // headers match the navigator.userAgentData surface patched by
+    // webPagePreload.cjs. A mismatch between the two is exactly what keeps
+    // Cloudflare reissuing its challenge.
+    const greaseChars = [' ', '(', ':', '-', '.', '/', ')', ';', '=', '?', '_'];
+    const greaseVersions = ['8', '99', '24'];
+    const greaseBrand = 'Not' + greaseChars[major % 11] + 'A' +
+      greaseChars[(major + 1) % 11] + 'Brand';
+    const greaseVersion = greaseVersions[major % 3];
+    const entries = [
+      `"${greaseBrand}";v="${greaseVersion}"`,
+      `"Chromium";v="${major}"`,
+      `"Google Chrome";v="${major}"`
+    ];
+    const orders = [
+      [0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]
+    ];
+    const order = orders[major % 6];
+    const shuffled = [null, null, null];
+    for (let i = 0; i < 3; i++) shuffled[order[i]] = entries[i];
+    const chromeBrands = shuffled.join(', ');
+    const fullEntries = [
+      `"${greaseBrand}";v="${greaseVersion}.0.0.0"`,
+      `"Chromium";v="${version}"`,
+      `"Google Chrome";v="${version}"`
+    ];
+    const shuffledFull = [null, null, null];
+    for (let i = 0; i < 3; i++) shuffledFull[order[i]] = fullEntries[i];
+    const fullVersionHeader = shuffledFull.join(', ');
     try {
       browserSession.webRequest.onBeforeSendHeaders({ urls: ['http://*/*', 'https://*/*'] }, (details, callback) => {
         const prefs = settings.get();
@@ -513,8 +559,7 @@ function createInAppBrowser({ app, BrowserWindow, WebContentsView, ipcMain, sess
         // navigator.userAgentData supplied by webPagePreload.cjs. Otherwise
         // Cloudflare sees "Electron" hints and keeps reissuing its challenge.
         headers['Sec-CH-UA'] = chromeBrands;
-        headers['Sec-CH-UA-Full-Version-List'] =
-          `"Google Chrome";v="${version}", "Chromium";v="${version}", "Not?A_Brand";v="24.0.0.0"`;
+        headers['Sec-CH-UA-Full-Version-List'] = fullVersionHeader;
         headers['Sec-CH-UA-Arch'] = 'x86';
         headers['Sec-CH-UA-Bitness'] = '64';
         headers['Sec-CH-UA-Mobile'] = '?0';
@@ -711,6 +756,25 @@ ${body}
         return;
       }
       case 'activateTab': return activateTab(Number(value));
+      // Ctrl+Tab / Ctrl+Shift+Tab: cycle through the tab strip in display
+      // order, wrapping at both ends — the Chrome gesture.
+      case 'cycleTab': {
+        if (tabs.length <= 1) return;
+        const index = tabs.findIndex(tab => tab.id === activeId);
+        const step = value === 'previous' ? -1 : 1;
+        const next = tabs[(index + step + tabs.length) % tabs.length];
+        activateTab(next.id);
+        return;
+      }
+      // Ctrl+1..8 jumps to the Nth tab; Ctrl+9 always lands on the last one,
+      // whatever its position — again matching Chrome.
+      case 'jumpTab': {
+        const nth = Number(value);
+        if (!Number.isInteger(nth) || nth < 1 || nth > 9) return;
+        const target = nth === 9 ? tabs[tabs.length - 1] : tabs[nth - 1];
+        if (target && target.id !== activeId) activateTab(target.id);
+        return;
+      }
       case 'closeTab': return closeTab(Number(value) || activeId);
       case 'duplicateTab': {
         if (tabs.length >= MAX_TABS) { notice = `Up to ${MAX_TABS} tabs can be open.`; publish(); return; }

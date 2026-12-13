@@ -174,6 +174,36 @@ async function main() {
     await step('Ctrl+F opens find', async () => { await chrome.keyboard.press('Control+f'); });
     await waitFor('find bar from keyboard', () => !document.getElementById('find-bar').hidden);
 
+    // ── Tab navigation shortcuts ────────────────────────────────────────────
+    // Two tabs are open and the second is active. Ctrl+Shift+Tab wraps back to
+    // the first, Ctrl+1 lands on the first, and Ctrl+9 (last tab) returns to
+    // the second. Activity is read from the rendered .tab elements inside the
+    // chrome page itself — waitForFunction evaluates in that page.
+    await step('Ctrl+Shift+Tab cycles to the first tab', async () => { await chrome.keyboard.press('Control+Shift+Tab'); });
+    await waitFor('first tab active after cycle', () => {
+      const tabs = [...document.querySelectorAll('#tabs .tab')];
+      const index = tabs.findIndex(tab => tab.classList.contains('active'));
+      return tabs.length === 2 && index === 0;
+    });
+    await step('Ctrl+2 jumps to the second tab', async () => { await chrome.keyboard.press('Control+2'); });
+    await waitFor('second tab active after jump', () => {
+      const tabs = [...document.querySelectorAll('#tabs .tab')];
+      const index = tabs.findIndex(tab => tab.classList.contains('active'));
+      return tabs.length === 2 && index === 1;
+    });
+    await step('Ctrl+1 jumps to the first tab', async () => { await chrome.keyboard.press('Control+1'); });
+    await waitFor('first tab active after jump', () => {
+      const tabs = [...document.querySelectorAll('#tabs .tab')];
+      const index = tabs.findIndex(tab => tab.classList.contains('active'));
+      return tabs.length === 2 && index === 0;
+    });
+    await step('Ctrl+9 jumps to the last tab', async () => { await chrome.keyboard.press('Control+9'); });
+    await waitFor('last tab active after jump', () => {
+      const tabs = [...document.querySelectorAll('#tabs .tab')];
+      const index = tabs.findIndex(tab => tab.classList.contains('active'));
+      return tabs.length === 2 && index === 1;
+    });
+
     // ── Persistence ─────────────────────────────────────────────────────────
     await step('settings file written', async () => {
       const onDisk = JSON.parse(fs.readFileSync(settingsFile, 'utf8'));
