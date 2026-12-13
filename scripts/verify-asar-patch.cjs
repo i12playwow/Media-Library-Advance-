@@ -1,0 +1,16 @@
+const asar = require('@electron/asar');
+const path = require('path');
+const src = path.join(process.env.LOCALAPPDATA, 'Programs', 'MediaLibrary Plus', 'resources', 'app.asar');
+const SEP = path.sep;
+const p = (rel) => rel.split('/').join(SEP);
+const html = asar.extractFile(src, p('dist/renderer/index.html')).toString();
+console.log('index.html refs:', (html.match(/index-[A-Za-z0-9_-]+\.(js|css)/g) || []).join(', '));
+const js = asar.extractFile(src, p('dist/renderer/assets/index-C2DY-u0v.js')).toString();
+console.log('player-locked in js:', js.includes('player-locked'));
+console.log('touchmove guard in js:', js.includes('touchmove'));
+const css = asar.extractFile(src, p('dist/renderer/assets/index-DNYWh9ED.css')).toString();
+console.log('player-locked in css:', css.includes('player-locked'));
+const browser = asar.extractFile(src, p('dist/services/inAppBrowser.cjs')).toString();
+console.log('prior browser fix intact:', browser.includes('mouse-nav'));
+const pre = asar.extractFile(src, p('dist/services/webPagePreload.cjs')).toString();
+console.log('prior UA-CH fix intact:', pre.includes('greaseBrand'));
