@@ -2224,6 +2224,17 @@ code {
   overflow: hidden;
 }
 
+/* The player fills the page but lives inside .content, the app-wide scroll
+   container. Without a lock, wheel/trackpad gestures and Home/End over the
+   player scroll the library underneath — the player visibly slides up/down.
+   When the full-page player is active we freeze .content entirely; the
+   PlayerPage component also cancels wheel/touch/arrow events so nothing
+   leaks through. The popup player is unaffected (it is a sibling of
+   .content, not a child). */
+.content.player-locked {
+  overflow: hidden;
+}
+
 /* ── Floating player popup ── */
 .player-popup {
   position: fixed;

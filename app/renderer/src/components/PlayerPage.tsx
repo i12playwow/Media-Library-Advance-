@@ -237,6 +237,41 @@ export function PlayerPage({
     };
   }, [playerShowMovieList]);
 
+  // Wheel over the player must never scroll the page behind it. React's
+  // onWheel is passive, so the video's own preventDefault() was ignored and
+  // gestures leaked to .content (the player slid up/down the page). This
+  // non-passive capture listener stops the leak; over the <video> it also
+  // drives the wheel-to-seek gesture that the passive onWheel could not.
+  // The movie dropdown and subtitle panel keep their native scrolling —
+  // the guard exits early when the event target is inside a scrollable
+  // player panel.
+  useEffect(() => {
+    const container = playerContainerRef.current;
+    if (!container) return;
+    const isScrollablePanel = (target: EventTarget | null): boolean =>
+      target instanceof Element && Boolean(target.closest(".player-movie-dropdown, .player-sub-panel, .player-config-panel"));
+    const onWheelCapture = (e: WheelEvent) => {
+      if (isScrollablePanel(e.target)) return;
+      e.preventDefault();
+      const video = videoRef.current;
+      if (!video || !playerMovieId) return;
+      const seekAmount = Math.max(1, Number(playerSettings.seekDuration) || 10);
+      const step = e.deltaY < 0 ? seekAmount : -seekAmount;
+      video.currentTime = Math.max(0, Math.min(video.duration || 0, video.currentTime + step));
+      setPlayerCurrentTime(video.currentTime);
+    };
+    const onTouchMove = (e: TouchEvent) => {
+      if (isScrollablePanel(e.target)) return;
+      e.preventDefault();
+    };
+    container.addEventListener("wheel", onWheelCapture, { passive: false, capture: true });
+    container.addEventListener("touchmove", onTouchMove, { passive: false });
+    return () => {
+      container.removeEventListener("wheel", onWheelCapture, { capture: true });
+      container.removeEventListener("touchmove", onTouchMove);
+    };
+  }, [playerContainerRef, videoRef, playerMovieId, playerSettings.seekDuration, setPlayerCurrentTime]);
+
   return (
     <section className={`page player-page${frameless ? " player-page-frameless" : ""}`} ref={playerContainerRef}>
       {detachedWindow && frameless && (
@@ -426,25 +461,6 @@ export function PlayerPage({
                 if (playerSettings.autoPlayNext) {
                   navigatePlaylist(1);
                 }
-              }}
-              onWheel={(e) => {
-                if (!videoRef.current) return;
-                e.preventDefault();
-                const seekAmount = Math.max(1, Number(playerSettings.seekDuration) || 10);
-                if (e.deltaY < 0) {
-                  // Scroll up: seek forward
-                  videoRef.current.currentTime = Math.min(
-                    videoRef.current.duration || 0,
-                    videoRef.current.currentTime + seekAmount
-                  );
-                } else if (e.deltaY > 0) {
-                  // Scroll down: seek backward
-                  videoRef.current.currentTime = Math.max(
-                    0,
-                    videoRef.current.currentTime - seekAmount
-                  );
-                }
-                setPlayerCurrentTime(videoRef.current.currentTime);
               }}
               style={{
                 "--sub-size": `${playerSettings.subtitleFontSize}px`,

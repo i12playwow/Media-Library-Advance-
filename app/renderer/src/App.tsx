@@ -741,6 +741,22 @@ export function App() {
     };
   }, [activeView]);
 
+  // The full-page player fills .content completely, so there is nothing to
+  // scroll — yet wheel/trackpad gestures over the player still scrolled the
+  // library underneath (the player visibly slid up/down the page). Freeze
+  // the container while the player page is active. The popup player is a
+  // sibling of .content and never needs this.
+  const playerLocked = activePage === "player";
+  useLayoutEffect(() => {
+    const el = contentRef.current;
+    if (!el) return;
+    el.classList.toggle("player-locked", playerLocked);
+    if (playerLocked) el.scrollTop = 0;
+    return () => {
+      el.classList.remove("player-locked");
+    };
+  }, [playerLocked]);
+
   // Gentle state arrives over the gentle:unlockResult push channel (see
   // onGentleUnlockResult); main never emitted a second gentle:toggled
   // signal, so that dead subscription is gone.
