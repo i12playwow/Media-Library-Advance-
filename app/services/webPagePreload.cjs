@@ -28,18 +28,34 @@
     const ua = navigator.userAgent || '';
     const version = (ua.match(/Chrome\/([\d.]+)/) || [])[1];
     if (!version) return;
-    const major = version.split('.')[0];
+    const major = parseInt(version.split('.')[0], 10);
+    // Mirror Chromium's own UA-CH generation (components/embedder_support/
+    // user_agent_utils.cc): the GREASE brand and list order are derived from
+    // the major version, and Cloudflare cross-checks the JS surface against
+    // the Sec-CH-UA request headers, so both sides must use the same derived
+    // values instead of hard-coded ones.
+    const greaseChars = [' ', '(', ':', '-', '.', '/', ')', ';', '=', '?', '_'];
+    const greaseVersions = ['8', '99', '24'];
+    const greaseBrand = 'Not' + greaseChars[major % 11] + 'A' +
+      greaseChars[(major + 1) % 11] + 'Brand';
+    const greaseVersion = greaseVersions[major % 3];
     const fullVersionList = [
-      { brand: 'Google Chrome', version },
+      { brand: greaseBrand, version: greaseVersion + '.0.0.0' },
       { brand: 'Chromium', version },
-      { brand: 'Not)A;Brand', version: '24.0.0.0' }
+      { brand: 'Google Chrome', version }
     ];
-    const brands = fullVersionList.map(({ brand, version: v }) => ({ brand, version: v.split('.')[0] }));
+    const orders = [
+      [0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]
+    ];
+    const order = orders[major % 6];
+    const shuffled = [null, null, null];
+    for (let i = 0; i < 3; i++) shuffled[order[i]] = fullVersionList[i];
+    const brands = shuffled.map(({ brand, version: v }) => ({ brand, version: v.split('.')[0] }));
     const highEntropy = {
       architecture: 'x86',
       bitness: '64',
       brands,
-      fullVersionList,
+      fullVersionList: shuffled,
       mobile: false,
       model: '',
       platform: 'Windows',
