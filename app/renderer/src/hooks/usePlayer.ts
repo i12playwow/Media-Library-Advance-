@@ -349,15 +349,20 @@ export function usePlayer({ desktopApi, movies, allMoviesPool, onSubtitleInstall
     }
     const fileUrl = await desktopApi.playerGetFileUrl(movie.sourcePath, movie.folderPath);
     setPlayerFileUrl(fileUrl);
-    // Auto-load first local subtitle if available
-    if (movie.subtitles.length > 0) {
-      const localSub = movie.subtitles[0];
+    // Auto-load first local subtitle whose file actually loads.
+    // Hydration orders subtitles by language ASC, so a dead path (e.g. an old
+    // "UND" entry pointing at a moved folder) can come first — iterate and
+    // fall back to the next entry until one loads.
+    for (const localSub of movie.subtitles) {
       try {
         const content = await desktopApi.playerDownloadSubtitle(
           `file:///${localSub.path.replace(/\\/g, "/")}`
         );
-        if (content) applySubtitle(content, localSub.language || "und");
-      } catch { /* ignore */ }
+        if (content) {
+          applySubtitle(content, localSub.language || "und");
+          break;
+        }
+      } catch { /* try next entry */ }
     }
   }
 
