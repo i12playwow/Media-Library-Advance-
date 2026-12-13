@@ -1,6 +1,6 @@
 {
   "name": "medialibrary-plus",
-  "version": "2.5.3",
+  "version": "2.5.4",
   "description": "MLA+ desktop media library app",
   "main": "dist/main/main.js",
   "engines": {
@@ -78,6 +78,13 @@
     "files": [
       "dist/**/*",
       "resources/**"
+    ],
+    "asarUnpack": [
+      "node_modules/ffmpeg-static/**",
+      "node_modules/ffprobe-static/**",
+      "node_modules/onnxruntime-node/**",
+      "node_modules/sharp/**",
+      "node_modules/better-sqlite3/**"
     ],
     "directories": {
       "buildResources": "resources",
