@@ -3788,6 +3788,8 @@ kbd {
 .gen-field-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:.7rem}
 .gen-field{display:grid;gap:.3rem;font-size:.78rem;color:var(--muted)}
 .gen-field select,.gen-field input{padding:.55rem .7rem;border:1px solid var(--line);border-radius:10px;background:var(--panel);color:var(--text);font:inherit;font-size:.85rem}
+.gen-field-toggle .gen-switch{display:flex;align-items:center;gap:.5rem;font-size:.85rem;color:var(--text);cursor:pointer}
+.gen-field-toggle .gen-switch input[type="checkbox"]{width:16px;height:16px;accent-color:var(--secondary);cursor:pointer}
 .gen-field select:focus-visible,.gen-field input:focus-visible,.gen-search:focus-visible{outline:2px solid var(--secondary);outline-offset:1px}
 .gen-inline-row{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center}
 .gen-path{display:block;padding:.5rem .65rem;border-radius:10px;border:1px dashed var(--line);background:rgba(255,255,255,.03);color:var(--muted);font-size:.75rem;overflow-wrap:anywhere}

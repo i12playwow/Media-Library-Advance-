@@ -87,7 +87,8 @@ describe("GenerationCenter", () => {
       model: "medium",
       outputMode: "library-default",
       outputDirectory: null,
-      outputFileName: null
+      outputFileName: null,
+      gpu: false
     });
     await screen.findByText(/2 subtitle jobs queued/);
   });

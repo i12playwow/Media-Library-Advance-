@@ -26,6 +26,8 @@ export interface SubtitleGenerationOptions {
   outputMode: SubtitleGenerationOutputMode;
   outputDirectory?: string | null;
   outputFileName?: string | null;
+  /** When true, attempt CUDA acceleration for the FWXXL transcriber. Falls back to CPU silently when no NVIDIA GPU is present. */
+  gpu?: boolean;
 }
 
 export interface SubtitleGenerationResult {
@@ -417,6 +419,7 @@ export interface SubtitleQueueOptions {
   outputMode: SubtitleGenerationOutputMode;
   outputDirectory?: string | null;
   outputFileName?: string | null;
+  gpu?: boolean;
 }
 
 export interface MediaJobEnqueueResult {

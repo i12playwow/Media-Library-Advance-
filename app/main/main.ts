@@ -779,7 +779,10 @@ async function runSubtitleGeneration(
     outputDir,
     model: options.model,
     modelsRoot: resolveSubGenModelsRoot(),
-    language: options.language
+    language: options.language,
+    // GPU switch: only pass --device when the operator enabled it AND an
+    // NVIDIA card is present; otherwise FWXXL keeps its CPU default.
+    device: options.gpu ? (subGenXxl.detectCudaDevice() ?? undefined) : undefined
   });
 
   return new Promise<SubtitleGenerationResult>((resolve) => {

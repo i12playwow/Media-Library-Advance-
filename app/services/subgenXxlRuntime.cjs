@@ -101,7 +101,7 @@ function checkModel(app, model) {
 
 // FWXXL writes `<input-basename>.srt` into `--output_dir`; `--model` accepts
 // a known name, which is then resolved against `--model_dir`.
-function buildGenerateArgs({ input, outputDir, model, modelsRoot, language }) {
+function buildGenerateArgs({ input, outputDir, model, modelsRoot, language, device }) {
   requireSupportedModel(model);
   const args = [
     '--model', model,
@@ -110,11 +110,39 @@ function buildGenerateArgs({ input, outputDir, model, modelsRoot, language }) {
     '--output_format', 'srt',
     '--task', 'transcribe'
   ];
+  if (device) {
+    args.push('--device', device);
+  }
   if (language && language !== 'auto') {
     args.push('--language', language);
   }
   args.push(input);
   return args;
+}
+
+// CUDA probe: FWXXL's --device only understands cpu/cuda/cuda:N — it does NOT
+// support AMD/Intel iGPUs. So "GPU on" is meaningful only when an NVIDIA card
+// is actually present. nvidia-smi ships with every NVIDIA driver install, so
+// running it once (with a short timeout) is the cheapest reliable check.
+// Result is cached for the app session; a GPU added later just needs an app
+// restart to be picked up.
+let cudaProbeCache = undefined;
+
+function detectCudaDevice(timeoutMs = 3000) {
+  if (cudaProbeCache !== undefined) {
+    return cudaProbeCache;
+  }
+  try {
+    const { execFileSync } = require('node:child_process');
+    execFileSync('nvidia-smi', ['--query-gpu=name', '--format=csv,noheader'], {
+      timeout: timeoutMs,
+      windowsHide: true
+    });
+    cudaProbeCache = 'cuda';
+  } catch {
+    cudaProbeCache = null;
+  }
+  return cudaProbeCache;
 }
 
 function spawnXxl(app, args, options = {}) {
@@ -138,6 +166,7 @@ module.exports = {
   migrateLegacyModel,
   isModelAvailable,
   checkModel,
+  detectCudaDevice,
   buildGenerateArgs,
   spawnXxl
 };

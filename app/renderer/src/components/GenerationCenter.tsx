@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { t } from "../../../shared/uiStrings";
 import { resolveMovieTitle } from "../../../shared/titleLanguage";
 import { useUiPreferences } from "../hooks/useUiPreferences";
+import { useT } from "../hooks/useT";
 import type {
   MediaProcessingJob,
   MediaProcessingQueueState,
@@ -22,6 +22,7 @@ const OUTPUT_FILENAME_KEY = "mla-subgen-output-filename";
 const LANGUAGE_KEY = "mla-subgen-language";
 const MODEL_KEY = "mla-subgen-model";
 const OUTPUT_MODE_KEY = "mla-subgen-output-mode";
+const GPU_KEY = "mla-subgen-gpu";
 
 type Tone = "ok" | "warn" | "error" | "info";
 
@@ -37,7 +38,6 @@ interface GenerationCenterProps {
 
 const LANGUAGES: Array<{ value: SubtitleGenerationLanguage; key: string }> = [
   { value: "ja", key: "generation.languageJapanese" },
-  { value: "auto", key: "generation.languageAuto" },
   { value: "zh", key: "generation.languageChinese" }
 ];
 
@@ -123,18 +123,14 @@ export function GenerationCenter({
   onSubtitleGenerated
 }: GenerationCenterProps) {
   const desktopApi = window.desktopApi;
-  const { uiLanguage, titleLanguage } = useUiPreferences();
-  const tr = (key: string, values?: Record<string, string | number>) => {
-    let value = t(key, uiLanguage);
-    for (const [name, replacement] of Object.entries(values ?? {})) value = value.replaceAll(`{${name}}`, String(replacement));
-    return value;
-  };
+  const { titleLanguage } = useUiPreferences();
+  const tr = useT();
 
   // ── Form state (persisted between sessions) ───────────────────────────────
   const [mode, setMode] = useState<"normal" | "gentle">("normal");
   const [query, setQuery] = useState("");
   const [subtitleFilter, setSubtitleFilter] = useState<"missing" | "all" | "ready">("missing");
-  const [language, setLanguage] = useState<SubtitleGenerationLanguage>(() => readStored(LANGUAGE_KEY, "ja", ["ja", "auto", "zh"] as const));
+  const [language, setLanguage] = useState<SubtitleGenerationLanguage>(() => readStored(LANGUAGE_KEY, "ja", ["ja", "zh"] as const));
   const [model, setModel] = useState<SubtitleGenerationModel>(() => readStored(MODEL_KEY, "medium", ["small", "medium", "large-v3"] as const));
   const [outputMode, setOutputMode] = useState<SubtitleGenerationOutputMode>(() => readStored(OUTPUT_MODE_KEY, "library-default", ["library-default", "output-srt", "custom-directory"] as const));
   const [outputDirectory, setOutputDirectory] = useState<string>(() => {
@@ -143,12 +139,18 @@ export function GenerationCenter({
   const [outputFileName, setOutputFileName] = useState<string>(() => {
     try { return localStorage.getItem(OUTPUT_FILENAME_KEY) ?? ""; } catch { return ""; }
   });
+  const [gpu, setGpu] = useState<boolean>(() => {
+    try { return localStorage.getItem(GPU_KEY) === "1"; } catch { return false; }
+  });
 
   useEffect(() => { writeStored(LANGUAGE_KEY, language); }, [language]);
   useEffect(() => { writeStored(MODEL_KEY, model); }, [model]);
   useEffect(() => { writeStored(OUTPUT_MODE_KEY, outputMode); }, [outputMode]);
   useEffect(() => { writeStored(OUTPUT_DIRECTORY_KEY, outputDirectory.trim()); }, [outputDirectory]);
   useEffect(() => { writeStored(OUTPUT_FILENAME_KEY, outputFileName.trim()); }, [outputFileName]);
+  useEffect(() => {
+    try { localStorage.setItem(GPU_KEY, gpu ? "1" : "0"); } catch { /* ignore */ }
+  }, [gpu]);
 
   // ── Model availability ────────────────────────────────────────────────────
   const [availability, setAvailability] = useState<SubtitleModelAvailability | null>(null);
@@ -298,8 +300,9 @@ export function GenerationCenter({
     model,
     outputMode,
     outputDirectory: outputMode === "custom-directory" ? outputDirectory.trim() || null : null,
-    outputFileName: outputMode === "output-srt" ? null : outputFileName.trim() || null
-  }), [language, model, outputMode, outputDirectory, outputFileName]);
+    outputFileName: outputMode === "output-srt" ? null : outputFileName.trim() || null,
+    gpu
+  }), [language, model, outputMode, outputDirectory, outputFileName, gpu]);
 
   const [preview, setPreview] = useState<SubtitleGenerationPreview>({ outputPath: null, message: null });
   const previewTargetId = filteredMovies.find((movie) => visibleSelected.includes(movie.id))?.id ?? filteredMovies[0]?.id ?? null;
@@ -476,7 +479,24 @@ export function GenerationCenter({
                   />
                 </label>
               )}
+              <label className="gen-field gen-field-toggle">
+                <span>{tr("generation.gpuAcceleration")}</span>
+                <label className="gen-switch">
+                  <input
+                    type="checkbox"
+                    checked={gpu}
+                    onChange={(event) => setGpu(event.target.checked)}
+                  />
+                  <span>{gpu ? tr("generation.gpuOn") : tr("generation.gpuOff")}</span>
+                </label>
+              </label>
             </div>
+
+            {gpu && (
+              <p className="subtle" style={{ marginTop: "0.25rem" }}>
+                {tr("generation.gpuHint")}
+              </p>
+            )}
 
             {outputMode === "custom-directory" && (
               <div className="gen-inline-row">
