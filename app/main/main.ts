@@ -734,7 +734,11 @@ function resolveSubtitleOutputPath(movie: MovieRecord, options: SubtitleGenerati
   };
 }
 
-async function runSubtitleGeneration(movie: MovieRecord, options: SubtitleGenerationOptions): Promise<SubtitleGenerationResult> {
+async function runSubtitleGeneration(
+  movie: MovieRecord,
+  options: SubtitleGenerationOptions,
+  onProgress?: (percent: number, note?: string) => void
+): Promise<SubtitleGenerationResult> {
   const xxlBinary = resolveSubGenXxlBinary();
   if (!fs.existsSync(xxlBinary)) {
     return {
@@ -795,11 +799,34 @@ async function runSubtitleGeneration(movie: MovieRecord, options: SubtitleGenera
 
     let stdout = "";
     let stderr = "";
+    // FWXXL r245.4 prints NO percent markers — only segment timestamps like
+    // "[00:12.340 --> 00:15.020]". Map the latest segment start against the
+    // video's duration for live progress; without this the queue sits at
+    // "Starting" for the entire multi-hour CPU transcribe run.
+    const segmentPattern = /\[(\d{1,2}):(\d{2}(?:\.\d{1,3})?)\s*-->/;
+    let durationSeconds =
+      (options as SubtitleGenerationOptions & { durationSeconds?: number }).durationSeconds ?? 0;
+    let lastReported = -1;
+    const reportProgress = (text: string): void => {
+      if (durationSeconds <= 0) return;
+      const tail = text.slice(-400);
+      const match = segmentPattern.exec(tail);
+      if (!match) return;
+      const seconds = Number(match[1]) * 60 + Number(match[2]);
+      const percent = Math.floor((seconds / durationSeconds) * 100);
+      if (!Number.isFinite(percent) || percent <= lastReported || percent >= 100) return;
+      lastReported = percent;
+      onProgress?.(Math.max(1, percent));
+    };
     child.stdout.on("data", (chunk) => {
-      stdout += chunk.toString();
+      const text = chunk.toString();
+      stdout += text;
+      reportProgress(text);
     });
     child.stderr.on("data", (chunk) => {
-      stderr += chunk.toString();
+      const text = chunk.toString();
+      stderr += text;
+      reportProgress(text);
     });
     child.on("error", (error) => {
       resolve({
@@ -2024,7 +2051,7 @@ app.whenReady().then(() => {
   database = new DatabaseClient(databasePath);
   loadSubtitleTranslationSettings();
   mediaProcessingQueue = createMediaProcessingQueue(database, {
-    generateSubtitle: async (movieId, options) => {
+    generateSubtitle: async (movieId, options, onProgress) => {
       const movie = database.getMovie(movieId);
       if (!movie) return { ok: false, message: "Movie not found." };
       const availability = await getSubtitleModelAvailability(options.model);
@@ -2032,7 +2059,7 @@ app.whenReady().then(() => {
         const download = await downloadSubtitleModel(options.model);
         if (!download.ok) return { ok: false, message: download.message };
       }
-      const result = await runSubtitleGeneration(movie, options);
+      const result = await runSubtitleGeneration(movie, options, onProgress);
       return { ok: result.ok, message: result.message };
     },
     onChanged: (state) => mainWindow?.webContents.send("processing:changed", state)

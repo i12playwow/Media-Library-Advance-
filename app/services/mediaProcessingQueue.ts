@@ -11,7 +11,11 @@ import type {
 import { probeVideoFile, runFfmpeg } from "./ffmpegService";
 
 interface QueueOptions {
-  generateSubtitle: (movieId: string, options: SubtitleGenerationOptions) => Promise<{ ok: boolean; message: string }>;
+  generateSubtitle: (
+    movieId: string,
+    options: SubtitleGenerationOptions,
+    onProgress?: (percent: number, note?: string) => void
+  ) => Promise<{ ok: boolean; message: string }>;
   onChanged: (state: MediaProcessingQueueState) => void;
 }
 
@@ -179,7 +183,30 @@ export function createMediaProcessingQueue(database: DatabaseClient, options: Qu
         followUp = movie.id;
       } else {
         const settings = subtitleSettings.get(next.id) ?? SUBTITLE_DEFAULTS;
-        const result = await options.generateSubtitle(movie.id, settings);
+        // Live progress from the generation engine. FWXXL prints segment
+        // timestamps, which main.ts maps against the video duration — probed
+        // here once so the callback receives the total. Throttled: a 2-3 hour
+        // transcribe previously sat at "Starting" the whole time, which read
+        // as a hung queue even though the engine was working.
+        const probe = await probeVideoFile(movie.sourcePath);
+        const durationSeconds = probe.valid ? probe.durationSeconds ?? 0 : 0;
+        const scopedSettings: SubtitleGenerationOptions = {
+          ...settings,
+          durationSeconds
+        } as SubtitleGenerationOptions;
+        let lastProgressWrite = 0;
+        const onProgress = (percent: number, note?: string): void => {
+          const now = Date.now();
+          const clamped = Math.max(1, Math.min(99, Math.round(percent)));
+          const message = note
+            ? `${note} · ${describeSubtitleJob(settings)}`
+            : `Transcribing ${clamped}% · ${describeSubtitleJob(settings)}`;
+          if (now - lastProgressWrite < 1000) return;
+          lastProgressWrite = now;
+          database.updateMediaProcessingJob(next.id, { status: "running", progress: clamped, message });
+          publish();
+        };
+        const result = await options.generateSubtitle(movie.id, scopedSettings, onProgress);
         if (cancelledJobs.has(next.id)) throw new CancelledJobError();
         if (!result.ok) throw new Error(result.message);
         database.updateMediaProcessingJob(next.id, { status: "completed", progress: 100, message: `Subtitle created · ${describeSubtitleJob(settings)}`, error: null });
