@@ -25,6 +25,7 @@ import { findCatalogDuplicateGroups, resolveDuplicateGroup } from "../services/d
 import { preserveExistingFile } from "../services/subtitleBackup";
 import { canAccessMovie, scanRootsForSession } from "../services/gentleGate";
 import { createMediaProcessingQueue } from "../services/mediaProcessingQueue";
+import { trackChildProcess, killAllChildProcesses } from "../services/childProcessRegistry";
 // Untyped CommonJS service (like the other `require`d .cjs services in this
 // file): the factory is validated by its callers and the shared contracts.
 const { createLibraryBackup } = require("../services/libraryBackup.cjs") as {
@@ -224,7 +225,8 @@ function createWindow(): void {
     webPreferences: {
       preload: path.join(__dirname, "preload.js"),
       contextIsolation: true,
-      nodeIntegration: false
+      nodeIntegration: false,
+      sandbox: false
     }
   });
 
@@ -234,6 +236,27 @@ function createWindow(): void {
   } else {
     void mainWindow.loadFile(path.join(__dirname, "../renderer/index.html"));
   }
+
+  // Navigation hardening: the renderer must never navigate itself away or pop
+  // external content into OS windows. In-app browsing is handled exclusively
+  // by the sandboxed WebContentsView browser, so both `window.open` targets
+  // and top-level navigations are pinned to the app's own origins.
+  const allowedOrigins = new Set(
+    [
+      rendererUrl ? new URL(rendererUrl).origin : null,
+      app.isPackaged ? "app://" : null
+    ].filter((value): value is string => typeof value === "string")
+  );
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    const origin = url.startsWith("http") || url.startsWith("app:") ? new URL(url).origin : null;
+    if (origin && allowedOrigins.has(origin)) return { action: "allow" };
+    if (url.startsWith("http")) void shell.openExternal(url);
+    return { action: "deny" };
+  });
+  mainWindow.webContents.on("will-navigate", (event, url) => {
+    const origin = url.startsWith("http") || url.startsWith("app:") ? new URL(url).origin : null;
+    if (!origin || !allowedOrigins.has(origin)) event.preventDefault();
+  });
 
   // Reveal only once the renderer has painted something. Without this the OS
   // shows the window while the document is still blank, and the app appears to
@@ -788,7 +811,7 @@ async function runSubtitleGeneration(
   return new Promise<SubtitleGenerationResult>((resolve) => {
     let child: ChildProcessWithoutNullStreams;
     try {
-      child = subGenXxl.spawnXxl(app, args) as ChildProcessWithoutNullStreams;
+      child = trackChildProcess(subGenXxl.spawnXxl(app, args) as ChildProcessWithoutNullStreams);
     } catch (error) {
       resolve({
         ok: false,
@@ -1022,33 +1045,72 @@ async function backfillMoviePosters(
 // scanner's auto-download so there is one parser to keep in sync with the
 // site's markup.
 
+// Every renderer-callable handler goes through this wrapper instead of a bare
+// ipcMain.handle. It enforces that the invocation came from the main app
+// window's top frame — the player popup and the in-app browser have their own
+// windows/sessions, and a compromised external page must never be able to
+// invoke library operations (delete, move, ffmpeg runs, settings writes…).
+// Set once registerHandlers() creates the detached player, so player-scoped
+// IPC can accept that window without loosening every other handler.
+let getPlayerWebContents: (() => Electron.WebContents | null) | null = null;
+
+function guardedHandle<A extends unknown[]>(
+  channel: string,
+  handler: (event: Electron.IpcMainInvokeEvent, ...args: A) => unknown,
+  scope: "main" | "player" | "either" = "main"
+): void {
+  ipcMain.handle(channel, (event, ...args: A) => {
+    const fromMain = event.sender === mainWindow?.webContents;
+    const fromPlayer = event.sender === getPlayerWebContents?.();
+    // The detached player loads the SAME first-party renderer bundle as the
+    // main window (index.html?playerWindow=1), so its boot effects call the
+    // same APIs (movies:list, app:getState, ...). Restricting "main" scope to
+    // the main window made the player window throw on boot and never mount
+    // its <video>. The untrusted surface is the in-app-browser WebContentsView
+    // (a different sender/session) — it is still rejected here.
+    const fromApp = fromMain || fromPlayer;
+    const allowed = scope === "player" ? fromPlayer : fromApp;
+    if (!allowed) {
+      const where = scope === "player" ? "player" : "app or player";
+      throw new Error(`Channel ${channel} is only available from the ${where} window.`);
+    }
+    return handler(event, ...args);
+  });
+}
+
 function registerHandlers(): void {
   require("../services/deviceShare.cjs").registerDeviceSharing({ app, ipcMain, getDatabase: () => database, getWindow: () => mainWindow });
   const browser = require("../services/inAppBrowser.cjs").createInAppBrowser({ app, BrowserWindow, WebContentsView, ipcMain, session, shell });
-  ipcMain.handle("app:openBrowser", (event) => {
+  guardedHandle("app:openBrowser", (event) => {
     if (event.sender !== mainWindow?.webContents) throw new Error("Open the browser from the main app window.");
     browser.open();
   });
 const playerWindow = require("../services/playerWindow.cjs").createPlayerWindow({app:app, BrowserWindow:BrowserWindow, ipcMain:ipcMain, path:path, database, getMainWindow:()=>mainWindow, isGentleUnlocked:()=>gentleUnlocked, sendMovie:(window: BrowserWindowType,movie: MovieRecord | null)=>window.webContents.send("player:windowMovie",movie)});
-ipcMain.handle("player:openWindow",playerWindow.open);
-ipcMain.handle("player:getWindowMovie",playerWindow.getMovie);
-ipcMain.handle("player:setFrameless",playerWindow.setFrameless);
-ipcMain.handle("player:windowAction",playerWindow.windowAction);
-    ipcMain.handle("settings:getGentleShortcut", async () => {
+// The detached player is its own BrowserWindow. Media/subtitle/file-URL IPC
+// must be reachable from BOTH the main window (inline popup player) and the
+// detached player window — otherwise loadInlineMovie() cannot obtain a video
+// URL and the player sits there with no picture. Window-chrome IPC is the
+// reverse: only the player window itself may drive minimize/frameless/etc.
+getPlayerWebContents = () => playerWindow.getWindow()?.webContents ?? null;
+guardedHandle("player:openWindow",playerWindow.open);
+guardedHandle("player:getWindowMovie",playerWindow.getMovie,"player");
+guardedHandle("player:setFrameless",playerWindow.setFrameless,"player");
+guardedHandle("player:windowAction",playerWindow.windowAction,"player");
+    guardedHandle("settings:getGentleShortcut", async () => {
       return database.getGentleShortcut();
     });
 
-  ipcMain.handle("settings:setGentleShortcut", async (_event, shortcut: string) => {
+  guardedHandle("settings:setGentleShortcut", async (_event, shortcut: string) => {
     database.setGentleShortcut(shortcut);
     return true;
   });
 
-  ipcMain.handle("gentle:toggle", async () => {
+  guardedHandle("gentle:toggle", async () => {
     toggleGentleUnlocked("button");
     return buildShellState();
   });
 
-  ipcMain.handle("settings:verifyGentlePin", async (_event, pin: string) => {
+  guardedHandle("settings:verifyGentlePin", async (_event, pin: string) => {
     const ok = database.verifyGentlePin(pin);
     const message = ok
       ? "Gentle library unlocked with PIN."
@@ -1062,39 +1124,39 @@ ipcMain.handle("player:windowAction",playerWindow.windowAction);
     return { ok, message };
   });
 
-  ipcMain.handle("settings:getThemeMode", async () => {
+  guardedHandle("settings:getThemeMode", async () => {
     return database.getThemeMode();
   });
 
-  ipcMain.handle("settings:setThemeMode", async (_event, themeMode: "dark" | "light") => {
+  guardedHandle("settings:setThemeMode", async (_event, themeMode: "dark" | "light") => {
     database.setThemeMode(themeMode);
     return buildShellState();
   });
 
-  ipcMain.handle("settings:getTitleLanguage", async () => {
+  guardedHandle("settings:getTitleLanguage", async () => {
     return database.getTitleLanguage();
   });
 
-  ipcMain.handle("settings:setTitleLanguage", async (_event, language: TitleLanguage) => {
+  guardedHandle("settings:setTitleLanguage", async (_event, language: TitleLanguage) => {
     database.setTitleLanguage(language === "en" || language === "zh" ? language : "original");
     return buildShellState();
   });
 
-  ipcMain.handle("settings:getUiLanguage", async () => {
+  guardedHandle("settings:getUiLanguage", async () => {
     return database.getUiLanguage();
   });
 
-  ipcMain.handle("settings:setUiLanguage", async (_event, language: UiLanguage) => {
+  guardedHandle("settings:setUiLanguage", async (_event, language: UiLanguage) => {
     database.setUiLanguage(language === "zh" ? "zh" : "en");
     return buildShellState();
   });
 
-  ipcMain.handle("settings:setDisplayName", async (_event, name: string) => {
+  guardedHandle("settings:setDisplayName", async (_event, name: string) => {
     database.setDisplayName(typeof name === "string" ? name : "");
     return buildShellState();
   });
 
-  ipcMain.handle("settings:setMovieLabelMode", async (_event, mode: MovieLabelMode) => {
+  guardedHandle("settings:setMovieLabelMode", async (_event, mode: MovieLabelMode) => {
     database.setMovieLabelMode(mode === "title" || mode === "filename" ? mode : "display-name");
     return buildShellState();
   });
@@ -1102,24 +1164,24 @@ ipcMain.handle("player:windowAction",playerWindow.windowAction);
   // Multi-select tile label: the renderer sends the ticked fields in display
   // order. Sanitising lives in the database layer (normalizeMovieLabelFields),
   // so a stale or hostile payload can never blank out a card.
-  ipcMain.handle("settings:setMovieLabelFields", async (_event, fields: unknown) => {
+  guardedHandle("settings:setMovieLabelFields", async (_event, fields: unknown) => {
     database.setMovieLabelFields(fields);
     return buildShellState();
   });
 
-  ipcMain.handle("app:getState", async () => buildShellState());
+  guardedHandle("app:getState", async () => buildShellState());
 
   // ── Guards chain state (Settings → System) ─────────────────────────────────
   // The renderer never reads the log from disk itself; main verifies the
   // tamper-evident chain at read time through the same replay the doc-drift
   // lint performs, so the GUI shows the state npm test would compute.
-  ipcMain.handle("guards:getChainState", async () => readGuardsChainState());
+  guardedHandle("guards:getChainState", async () => readGuardsChainState());
 
   // Per-segment breakdown of the same verified replay — null when the chain
   // is broken, so the GUI can never render an unverified history.
-  ipcMain.handle("guards:listSegments", async () => readGuardsChainSegments());
+  guardedHandle("guards:listSegments", async () => readGuardsChainSegments());
 
-  ipcMain.handle("settings:saveMetadata", async (_event, settings: MetadataSettings) => {
+  guardedHandle("settings:saveMetadata", async (_event, settings: MetadataSettings) => {
     database.setMetadataSettings(settings);
     return buildShellState();
   });
@@ -1133,15 +1195,15 @@ ipcMain.handle("player:windowAction",playerWindow.windowAction);
   );
 
       const removeMovieEntries = require("../services/movieRemoval.cjs").createMovieRemover({ database, isGentleUnlocked: () => gentleUnlocked, trash: (file: string) => shell.trashItem(require("../services/longPath.cjs").forFileSystem(file)), deletePermanently: async (file: string) => { await fsp.unlink(require("../services/longPath.cjs").forFileSystem(file)); }, confirm: async (request: { title: string; message: string; detail: string; button: string }) => { const result = await dialog.showMessageBox(mainWindow!, { type: "warning", title: request.title, message: request.message, detail: request.detail, buttons: ["Cancel", request.button], defaultId: 0, cancelId: 0, noLink: true }); return result.response === 1; } });
-    ipcMain.handle("movies:remove", async (event, ids: string[], action: "library" | "trash" | "delete-permanently") => { if (event.sender !== mainWindow?.webContents) throw new Error("Unavailable outside the main app."); if (activeScanToken || movieRenamer.isBusy()) throw new Error("Wait for the scan or rename to finish before removing movies."); return removeMovieEntries(ids, action); });
-    ipcMain.handle("movies:removeNoPosterNonAv", async (event) => {
+    guardedHandle("movies:remove", async (event, ids: string[], action: "library" | "trash" | "delete-permanently") => { if (event.sender !== mainWindow?.webContents) throw new Error("Unavailable outside the main app."); if (activeScanToken || movieRenamer.isBusy()) throw new Error("Wait for the scan or rename to finish before removing movies."); return removeMovieEntries(ids, action); });
+    guardedHandle("movies:removeNoPosterNonAv", async (event) => {
       if (event.sender !== mainWindow?.webContents) throw new Error("Unavailable outside the main app.");
       if (activeScanToken || movieRenamer.isBusy()) throw new Error("Wait for the scan or rename to finish before removing movies.");
       const targets = database.listNoPosterNonAvIds(gentleUnlocked);
       if (targets.length === 0) return { removed: [], failed: [], cancelled: false };
       return removeMovieEntries(targets.map((target) => target.id), "library");
     });
-    ipcMain.handle("movies:removePortrait", async (event) => {
+    guardedHandle("movies:removePortrait", async (event) => {
       if (event.sender !== mainWindow?.webContents) throw new Error("Unavailable outside the main app.");
       if (activeScanToken || movieRenamer.isBusy()) throw new Error("Wait for the scan or rename to finish before removing movies.");
       const found = await require("../services/portraitVideo.cjs").findPortraitMovies({
@@ -1153,20 +1215,20 @@ ipcMain.handle("player:windowAction",playerWindow.windowAction);
       const outcome = await removeMovieEntries(found.ids, "library");
       return { ...outcome, ...found };
     });
-    ipcMain.handle("settings:getFtsHealth", (event) => {
+    guardedHandle("settings:getFtsHealth", (event) => {
       if (event.sender !== mainWindow?.webContents) throw new Error("Unavailable outside the main app.");
       return database.getFtsHealth();
     });
-    ipcMain.handle("settings:rebuildFtsIndex", (event) => {
+    guardedHandle("settings:rebuildFtsIndex", (event) => {
       if (event.sender !== mainWindow?.webContents) throw new Error("Unavailable outside the main app.");
       return database.rebuildFtsIndexNow();
     });
-    ipcMain.handle("movies:sweepMissing", async (event) => {
+    guardedHandle("movies:sweepMissing", async (event) => {
       if (event.sender !== mainWindow?.webContents) throw new Error("Unavailable outside the main app.");
       // sweepMissingMovies also re-syncs the search index.
       return database.sweepMissingMovies();
     });
-    ipcMain.handle("movies:forgetMissing", async (event, movieId: string) => {
+    guardedHandle("movies:forgetMissing", async (event, movieId: string) => {
       if (event.sender !== mainWindow?.webContents) throw new Error("Unavailable outside the main app.");
       // Only allow forgetting rows that are *currently* missing — a fresh check,
       // not a client-trusted flag, so a compromised renderer can't use this
@@ -1178,7 +1240,7 @@ ipcMain.handle("player:windowAction",playerWindow.windowAction);
       database.deleteMovie(movieId);
       return { deleted: true };
     });
-    ipcMain.handle("movies:relinkMissing", async (event, movieId: string): Promise<RelinkMissingResult> => {
+    guardedHandle("movies:relinkMissing", async (event, movieId: string): Promise<RelinkMissingResult> => {
       if (event.sender !== mainWindow?.webContents) throw new Error("Unavailable outside the main app.");
       // The caller supplies only a movie id: the file picker runs here in main.
       const movie = database.getMovie(movieId);
@@ -1213,7 +1275,7 @@ ipcMain.handle("player:windowAction",playerWindow.windowAction);
         ? { ok: true, sourcePath: chosenPath, error: null }
         : { ok: false, sourcePath: null, error: "Movie not found." };
     });
-    ipcMain.handle("movies:batchRelinkMissing", async (event, ids: string[]): Promise<BatchRelinkResult> => {
+    guardedHandle("movies:batchRelinkMissing", async (event, ids: string[]): Promise<BatchRelinkResult> => {
       if (event.sender !== mainWindow?.webContents) throw new Error("Unavailable outside the main app.");
       if (!Array.isArray(ids) || ids.length === 0 || ids.some((id) => typeof id !== "string" || !id)) {
         throw new Error("Choose at least one movie to relink.");
@@ -1240,7 +1302,7 @@ ipcMain.handle("player:windowAction",playerWindow.windowAction);
       });
       return { attempted: missing.map((movie) => movie.id), relinked, error: null };
     });
-    ipcMain.handle("movies:trim", async (event, movieId: string, options: { startSeconds?: number; endSeconds?: number | null; crf?: number }) => {
+    guardedHandle("movies:trim", async (event, movieId: string, options: { startSeconds?: number; endSeconds?: number | null; crf?: number }) => {
       if (event.sender !== mainWindow?.webContents) throw new Error("Unavailable outside the main app.");
       if (activeScanToken || movieRenamer.isBusy()) throw new Error("Wait for the scan or rename to finish before trimming movies.");
       const movie = database.getMovie(movieId);
@@ -1255,9 +1317,9 @@ ipcMain.handle("player:windowAction",playerWindow.windowAction);
       });
     });
 const linkActressMovies = require("../services/actressMovies.cjs").createActressMovieLinker({ database, isGentleUnlocked: () => gentleUnlocked });
-    ipcMain.handle("actress:linkMovies", async (event, name: string, ids: string[]) => { if (event.sender !== mainWindow?.webContents) throw new Error("Unavailable outside the main app."); if (activeScanToken) throw new Error("Wait for the scan to finish before linking movies."); return linkActressMovies(name, ids); });
+    guardedHandle("actress:linkMovies", async (event, name: string, ids: string[]) => { if (event.sender !== mainWindow?.webContents) throw new Error("Unavailable outside the main app."); if (activeScanToken) throw new Error("Wait for the scan to finish before linking movies."); return linkActressMovies(name, ids); });
     let actressRescan: Promise<ActressMetadataRescanSummary> | undefined;
-    ipcMain.handle("actress:rescanMetadata", async (event) => {
+    guardedHandle("actress:rescanMetadata", async (event) => {
       if (event.sender !== mainWindow?.webContents || event.senderFrame !== event.sender.mainFrame) throw new Error("Unavailable outside the main app.");
       if (activeScanToken) throw new Error("Wait for the library scan to finish.");
       actressRescan ??= Promise.resolve(require("../services/actressMetadataRescan.cjs").rescanActressMetadata(database, {
@@ -1265,19 +1327,20 @@ const linkActressMovies = require("../services/actressMovies.cjs").createActress
       })).finally(() => { actressRescan = undefined; });
       return actressRescan;
     });
-    ipcMain.handle("movies:summary", (event) => { if (event.sender !== mainWindow?.webContents) throw new Error("Unavailable outside the main app."); return require("../services/librarySummary.cjs").librarySummary(database, gentleUnlocked); });
-    ipcMain.handle("movies:list", async (_event, args?: { query?: string; mode?: LibraryMode; limit?: number; offset?: number; sortMode?: SortMode }) => {
+    guardedHandle("movies:summary", (event) => { if (event.sender !== mainWindow?.webContents) throw new Error("Unavailable outside the main app."); return require("../services/librarySummary.cjs").librarySummary(database, gentleUnlocked); });
+    guardedHandle("movies:list", async (_event, args?: { query?: string; mode?: LibraryMode; limit?: number; offset?: number; sortMode?: SortMode; shuffleSeed?: number }) => {
     return database.listMovies({
       includeGentle: gentleUnlocked,
             mode: args?.mode === "gentle" ? "gentle" : args?.mode === "normal" ? "normal" : undefined,
       query: args?.query ?? "",
+      shuffleSeed: typeof args?.shuffleSeed === "number" ? args.shuffleSeed : 0,
       limit: args?.limit ?? 200,
       offset: args?.offset ?? 0,
       sortMode: args?.sortMode
     });
   });
 
-  ipcMain.handle("movies:count", async (_event, args?: { query?: string; mode?: LibraryMode }) => {
+  guardedHandle("movies:count", async (_event, args?: { query?: string; mode?: LibraryMode }) => {
     return database.countMovies({
       includeGentle: gentleUnlocked,
             mode: args?.mode === "gentle" ? "gentle" : args?.mode === "normal" ? "normal" : undefined,
@@ -1285,7 +1348,7 @@ const linkActressMovies = require("../services/actressMovies.cjs").createActress
     });
   });
 
-  ipcMain.handle("movies:modeCounts", async (_event, args?: { query?: string }) => {
+  guardedHandle("movies:modeCounts", async (_event, args?: { query?: string }) => {
     return database.countMoviesByMode({
       includeGentle: gentleUnlocked,
       query: args?.query ?? ""
@@ -1293,10 +1356,10 @@ const linkActressMovies = require("../services/actressMovies.cjs").createActress
   });
 
   // Always returns all movies from both modes — used for actress directory
-  ipcMain.handle("movies:selectModeIds", (_event, mode: LibraryMode) => {
+  guardedHandle("movies:selectModeIds", (_event, mode: LibraryMode) => {
     return require("../services/modeSelection.cjs").selectModeIds(database, mode, gentleUnlocked);
   });
-  ipcMain.handle("movies:listAll", async () => {
+  guardedHandle("movies:listAll", async () => {
     return database.listMovies({ includeGentle: gentleUnlocked, query: "", limit: 99999, offset: 0 });
   });
 
@@ -1309,13 +1372,13 @@ const linkActressMovies = require("../services/actressMovies.cjs").createActress
     return Boolean(movie) && canAccessMovie(movie!.libraryMode, gentleUnlocked);
   };
 
-  ipcMain.handle("backup:summary", (_event, movieIds?: string[]): BackupSummary => {
+  guardedHandle("backup:summary", (_event, movieIds?: string[]): BackupSummary => {
     const backup = createLibraryBackup({ resolveDatabase: () => database, isGentleUnlocked: () => gentleUnlocked });
     const ids = Array.isArray(movieIds) && movieIds.length > 0 ? movieIds.filter(backupMayAccess) : undefined;
     return backup.summary(ids);
   });
 
-  ipcMain.handle("backup:pickDestination", async (event) => {
+  guardedHandle("backup:pickDestination", async (event) => {
     if (event.sender !== mainWindow?.webContents) throw new Error("Unavailable outside the main app.");
     const result = await dialog.showOpenDialog(mainWindow!, {
       title: "Choose a folder for the backup",
@@ -1324,7 +1387,7 @@ const linkActressMovies = require("../services/actressMovies.cjs").createActress
     return result.canceled ? null : result.filePaths[0] ?? null;
   });
 
-  ipcMain.handle("backup:run", async (event, request: BackupRequest): Promise<BackupResult> => {
+  guardedHandle("backup:run", async (event, request: BackupRequest): Promise<BackupResult> => {
     if (event.sender !== mainWindow?.webContents) throw new Error("Unavailable outside the main app.");
     if (activeBackup) throw new Error("A backup is already running. Wait for it to finish or cancel it first.");
     if (activeScanToken) throw new Error("Wait for the running scan to finish before backing up.");
@@ -1347,7 +1410,7 @@ const linkActressMovies = require("../services/actressMovies.cjs").createActress
 
   // Catalog-only export: a few MB of JSON instead of many GB of video, for
   // the case where the catalog itself is what needs a safety net.
-  ipcMain.handle("backup:exportManifest", async (event, request: BackupRequest): Promise<BackupManifestResult> => {
+  guardedHandle("backup:exportManifest", async (event, request: BackupRequest): Promise<BackupManifestResult> => {
     if (event.sender !== mainWindow?.webContents) throw new Error("Unavailable outside the main app.");
     const requestedIds = (request?.movieIds ?? []).filter(backupMayAccess);
     if (request?.movieIds && request.movieIds.length > 0 && requestedIds.length === 0) {
@@ -1357,7 +1420,7 @@ const linkActressMovies = require("../services/actressMovies.cjs").createActress
     return backup.writeManifest({ destination: request?.destination, movieIds: requestedIds.length > 0 ? requestedIds : undefined });
   });
 
-  ipcMain.handle("backup:cancel", () => {
+  guardedHandle("backup:cancel", () => {
     activeBackup?.cancel();
     return { cancelled: activeBackup !== null };
   });
@@ -1375,30 +1438,30 @@ const linkActressMovies = require("../services/actressMovies.cjs").createActress
         canAccessMovie((movie.library_mode ?? "normal") as "normal" | "gentle", gentleUnlocked)
     });
 
-  ipcMain.handle("backup:snapshotWrite", async (event, request: { destination?: string; fileName?: string }): Promise<CatalogSnapshotWriteResult> => {
+  guardedHandle("backup:snapshotWrite", async (event, request: { destination?: string; fileName?: string }): Promise<CatalogSnapshotWriteResult> => {
     if (event.sender !== mainWindow?.webContents) throw new Error("Unavailable outside the main app.");
     return snapshotService().write({ destination: request?.destination, fileName: request?.fileName });
   });
 
-  ipcMain.handle("backup:snapshotList", async (event, folder?: string): Promise<CatalogSnapshotFile[]> => {
+  guardedHandle("backup:snapshotList", async (event, folder?: string): Promise<CatalogSnapshotFile[]> => {
     if (event.sender !== mainWindow?.webContents) throw new Error("Unavailable outside the main app.");
     if (!folder) return [];
     return snapshotService().list(folder);
   });
 
-  ipcMain.handle("backup:snapshotInspect", async (event, file?: string): Promise<CatalogSnapshotInspectResult> => {
+  guardedHandle("backup:snapshotInspect", async (event, file?: string): Promise<CatalogSnapshotInspectResult> => {
     if (event.sender !== mainWindow?.webContents) throw new Error("Unavailable outside the main app.");
     return snapshotService().inspect(file);
   });
 
-  ipcMain.handle("backup:snapshotRestore", async (event, request: { file?: string }): Promise<CatalogSnapshotRestoreResult> => {
+  guardedHandle("backup:snapshotRestore", async (event, request: { file?: string }): Promise<CatalogSnapshotRestoreResult> => {
     if (event.sender !== mainWindow?.webContents) throw new Error("Unavailable outside the main app.");
     if (activeScanToken) throw new Error("Wait for the running scan to finish before restoring a backup.");
     if (activeBackup) throw new Error("Wait for the running backup to finish before restoring.");
     return snapshotService().restore({ file: request?.file });
   });
 
-  ipcMain.handle("backup:pickSnapshotFile", async (event) => {
+  guardedHandle("backup:pickSnapshotFile", async (event) => {
     if (event.sender !== mainWindow?.webContents) throw new Error("Unavailable outside the main app.");
     const result = await dialog.showOpenDialog(mainWindow!, {
       title: "Choose a catalog snapshot to restore",
@@ -1408,19 +1471,19 @@ const linkActressMovies = require("../services/actressMovies.cjs").createActress
     return result.canceled ? null : result.filePaths[0] ?? null;
   });
 
-  ipcMain.handle("movies:ensurePosters", async (_event, movieIds: string[]) => {
+  guardedHandle("movies:ensurePosters", async (_event, movieIds: string[]) => {
     const dedupedIds = Array.from(new Set(movieIds)).filter(Boolean);
     return backfillMoviePosters(dedupedIds);
   });
 
-  ipcMain.handle("movies:refreshPosters", async (_event, movieIds: string[]) => {
+  guardedHandle("movies:refreshPosters", async (_event, movieIds: string[]) => {
     const dedupedIds = Array.from(new Set(movieIds)).filter(Boolean);
     return backfillMoviePosters(dedupedIds, {
       forceRefresh: true
     });
   });
 
-  ipcMain.handle("movies:backfillPosters", async () => {
+  guardedHandle("movies:backfillPosters", async () => {
     const movieIds = database
       .listMovies({
         includeGentle: gentleUnlocked,
@@ -1432,7 +1495,7 @@ const linkActressMovies = require("../services/actressMovies.cjs").createActress
     return backfillMoviePosters(movieIds);
   });
 
-  ipcMain.handle("movies:pickScan", async (_event, scanOptions: ScanAutomationOptions) => {
+  guardedHandle("movies:pickScan", async (_event, scanOptions: ScanAutomationOptions) => {
     const targetMode = resolveTargetMode(scanOptions);
     if (targetMode === "gentle" && !gentleUnlocked) throw new Error("Unlock Gentle mode before scanning into it.");
     const result = await dialog.showOpenDialog(mainWindow!, {
@@ -1483,7 +1546,7 @@ const linkActressMovies = require("../services/actressMovies.cjs").createActress
     }
   });
 
-  ipcMain.handle("movies:scanWholeSystem", async (_event, options: ScanAutomationOptions) => {
+  guardedHandle("movies:scanWholeSystem", async (_event, options: ScanAutomationOptions) => {
     if (activeScanToken) throw new Error("A scan is already running.");
     const mode = resolveTargetMode(options);
     if (mode === "gentle" && !gentleUnlocked) throw new Error("Unlock Gentle mode before scanning into it.");
@@ -1504,7 +1567,7 @@ const linkActressMovies = require("../services/actressMovies.cjs").createActress
       throw error;
     } finally { activeScanToken = null; }
   });
-  ipcMain.handle("movies:scan", async (_event, options?: ScanAutomationOptions) => {
+  guardedHandle("movies:scan", async (_event, options?: ScanAutomationOptions) => {
     if (libraryMove.isBusy() || movieRenamer.isBusy()) throw new Error("Wait for the file operation to finish before scanning.");
     activeScanToken = createCancelToken();
     try {
@@ -1528,26 +1591,26 @@ const linkActressMovies = require("../services/actressMovies.cjs").createActress
     database, dialog: dialog, moveMovie: moveMovieToMode,
     getWindow: () => mainWindow, isUnlocked: () => gentleUnlocked, isScanning: () => Boolean(activeScanToken) || movieRenamer.isBusy()
   });
-  ipcMain.handle("movies:moveMode", (event, id, mode) => libraryMove.run(event, [id], mode));
-  ipcMain.handle("movies:batchMoveMode", libraryMove.run);
+  guardedHandle("movies:moveMode", (event, id, mode) => libraryMove.run(event, [id], mode));
+  guardedHandle("movies:batchMoveMode", libraryMove.run);
   const movieRenamer = require("../services/movieRename.cjs").createMovieRenamer({
     database, dialog: dialog, getWindow: () => mainWindow, isUnlocked: () => gentleUnlocked,
     canRename: () => !activeScanToken && !libraryMove.isBusy()
   });
-  ipcMain.handle("movies:renameFile", movieRenamer.rename);
-  ipcMain.handle("movies:autoRenameJav", (event, ids: string[]) => movieRenamer.autoRenameFromJavDatabase(event, ids));
+  guardedHandle("movies:renameFile", movieRenamer.rename);
+  guardedHandle("movies:autoRenameJav", (event, ids: string[]) => movieRenamer.autoRenameFromJavDatabase(event, ids));
   const libraryMoveToFolder = require("../services/libraryMoveToFolder.cjs").createLibraryMoveToFolder({
     database, dialog: dialog, getWindow: () => mainWindow,
     isUnlocked: () => gentleUnlocked,
     isScanning: () => Boolean(activeScanToken) || libraryMove.isBusy() || movieRenamer.isBusy()
   });
-  ipcMain.handle("movies:moveToFolder", libraryMoveToFolder.run);
+  guardedHandle("movies:moveToFolder", libraryMoveToFolder.run);
 
-  ipcMain.handle("movies:setDisplayName", async (_event, id: string, displayName: string) => {
+  guardedHandle("movies:setDisplayName", async (_event, id: string, displayName: string) => {
     database.setMovieDisplayName(id, typeof displayName === "string" ? displayName : "");
     return true;
   });
-  ipcMain.handle("movies:setTitles", async (_event, id: string, titles: { titleEn?: string | null; titleZh?: string | null }) => {
+  guardedHandle("movies:setTitles", async (_event, id: string, titles: { titleEn?: string | null; titleZh?: string | null }) => {
     const safe = titles && typeof titles === "object" ? titles : {};
     database.setMovieTitles(id, {
       titleEn: typeof safe.titleEn === "string" || safe.titleEn === null ? safe.titleEn : undefined,
@@ -1555,13 +1618,13 @@ const linkActressMovies = require("../services/actressMovies.cjs").createActress
     });
     return true;
   });
-  ipcMain.handle("scan:cancel", () => {
+  guardedHandle("scan:cancel", () => {
     if (activeScanToken) {
       activeScanToken.cancelled = true;
     }
   });
 
-  ipcMain.handle("library:addRoot", async (_event, mode: LibraryMode) => {
+  guardedHandle("library:addRoot", async (_event, mode: LibraryMode) => {
     const result = await dialog.showOpenDialog(mainWindow!, {
       properties: ["openDirectory", "createDirectory"]
     });
@@ -1582,7 +1645,7 @@ const linkActressMovies = require("../services/actressMovies.cjs").createActress
     return buildShellState();
   });
 
-  ipcMain.handle("settings:pickLibraryFolder", async () => {
+  guardedHandle("settings:pickLibraryFolder", async () => {
     const result = await dialog.showOpenDialog(mainWindow!, {
       title: "Choose library storage folder",
       properties: ["openDirectory", "createDirectory"]
@@ -1595,18 +1658,18 @@ const linkActressMovies = require("../services/actressMovies.cjs").createActress
     return result.filePaths[0];
   });
 
-  ipcMain.handle("shell:openFile", async (_event, filePath: string) => {
+  guardedHandle("shell:openFile", async (_event, filePath: string) => {
     await shell.openPath(filePath);
   });
 
-  ipcMain.handle("shell:openWithPlayer", async (_event, playerId: "emby" | "kodi", filePath: string) => {
+  guardedHandle("shell:openWithPlayer", async (_event, playerId: "emby" | "kodi", filePath: string) => {
     const players = require("../services/externalPlayers.cjs");
     const result = players.openWithPlayer(playerId, filePath);
     if (!result.ok && result.url) await shell.openExternal(result.url);
     return result;
   });
 
-  ipcMain.handle("shell:showInFolder", (_event, filePath: string) => {
+  guardedHandle("shell:showInFolder", (_event, filePath: string) => {
     shell.showItemInFolder(filePath);
   });
 
@@ -1659,12 +1722,12 @@ const linkActressMovies = require("../services/actressMovies.cjs").createActress
     }
   );
 
-  ipcMain.handle("auth:toggleGentle", async () => {
+  guardedHandle("auth:toggleGentle", async () => {
     gentleUnlocked = !gentleUnlocked;
     return buildShellState();
   });
 
-  ipcMain.handle("auth:unlockGentle", async (_event, pin: string) => {
+  guardedHandle("auth:unlockGentle", async (_event, pin: string) => {
     const ok = database.verifyGentlePin(pin);
     const message = ok
       ? "Gentle library unlocked with PIN."
@@ -1678,23 +1741,23 @@ const linkActressMovies = require("../services/actressMovies.cjs").createActress
     return { ok, message };
   });
 
-  ipcMain.handle("actress:getPhotos", async () => {
+  guardedHandle("actress:getPhotos", async () => {
     return database.getAllActressPhotos();
   });
 
-  ipcMain.handle("actress:getRegions", async () => {
+  guardedHandle("actress:getRegions", async () => {
     return database.getActressRegions();
   });
 
-  ipcMain.handle("actress:getRegion", async (_event, name: string) => {
+  guardedHandle("actress:getRegion", async (_event, name: string) => {
     return database.getActressRegion(name);
   });
 
-  ipcMain.handle("actress:listPhotos", async (_event, name: string) => {
+  guardedHandle("actress:listPhotos", async (_event, name: string) => {
     return database.getActressPhotos(name);
   });
 
-  ipcMain.handle("actress:refreshPhotos", async () => {
+  guardedHandle("actress:refreshPhotos", async () => {
     const { enrichActressPhotos } = await import("../services/metadataService.js");
     const allMovies = database.listMovies({ includeGentle: gentleUnlocked, query: "" });
     const names = new Set<string>();
@@ -1707,7 +1770,7 @@ const linkActressMovies = require("../services/actressMovies.cjs").createActress
     return database.getAllActressPhotos();
   });
 
-  ipcMain.handle("actress:setPhoto", async (_event, name: string) => {
+  guardedHandle("actress:setPhoto", async (_event, name: string) => {
     // Let the user pick an image file and store a file:// URL in DB
     const result = await dialog.showOpenDialog(mainWindow!, {
       title: `Choose photo for ${name}`,
@@ -1729,26 +1792,26 @@ const linkActressMovies = require("../services/actressMovies.cjs").createActress
     return database.getAllActressPhotos();
   });
 
-  ipcMain.handle("actress:setRegion", async (_event, name: string, region: string) => {
+  guardedHandle("actress:setRegion", async (_event, name: string, region: string) => {
     database.setActressRegion(name, region);
     return database.getActressRegions();
   });
 
-  ipcMain.handle("actress:removePhoto", async (_event, name: string, photoUrl?: string) => {
+  guardedHandle("actress:removePhoto", async (_event, name: string, photoUrl?: string) => {
     database.removeActressPhoto(name, photoUrl);
     return database.getAllActressPhotos();
   });
 
-  ipcMain.handle("actress:setPrimaryPhoto", async (_event, name: string, photoUrl: string) => {
+  guardedHandle("actress:setPrimaryPhoto", async (_event, name: string, photoUrl: string) => {
     database.setPrimaryActressPhoto(name, photoUrl);
     return database.getAllActressPhotos();
   });
 
-  ipcMain.handle("player:fetchSubtitles", async (_event, dvdId: string): Promise<OnlineSubtitleResult[]> => {
+  guardedHandle("player:fetchSubtitles", async (_event, dvdId: string): Promise<OnlineSubtitleResult[]> => {
     return fetchSubtitleCatResults(dvdId);
-  });
+  }, "either");
 
-  ipcMain.handle("player:downloadSubtitle", async (_event, url: string): Promise<string | null> => {
+  guardedHandle("player:downloadSubtitle", async (_event, url: string): Promise<string | null> => {
     try {
       if (url.startsWith("file://")) {
         return await fsp.readFile(fileURLToPath(url), "utf8");
@@ -1769,7 +1832,7 @@ const linkActressMovies = require("../services/actressMovies.cjs").createActress
     } catch {
       return null;
     }
-  });
+  }, "either");
 
   ipcMain.handle(
     "player:installSubtitle",
@@ -1800,32 +1863,32 @@ const linkActressMovies = require("../services/actressMovies.cjs").createActress
     }
   );
 
-  ipcMain.handle("player:getSettings", () => {
+  guardedHandle("player:getSettings", () => {
     return database.getPlayerSettings();
-  });
+  }, "either");
 
-  ipcMain.handle("player:saveSettings", (_event, settings: PlayerSettings) => {
+  guardedHandle("player:saveSettings", (_event, settings: PlayerSettings) => {
     database.setPlayerSettings(settings);
     return settings;
-  });
+  }, "either");
 
-  ipcMain.handle("player:getPlaybackCheckpoint", (_event, movieId: string) => {
+  guardedHandle("player:getPlaybackCheckpoint", (_event, movieId: string) => {
     return database.getPlaybackCheckpoint(movieId);
-  });
+  }, "either");
 
-  ipcMain.handle("player:savePlaybackCheckpoint", (_event, movieId: string, positionSeconds: number) => {
+  guardedHandle("player:savePlaybackCheckpoint", (_event, movieId: string, positionSeconds: number) => {
     return database.savePlaybackCheckpoint(movieId, positionSeconds);
-  });
+  }, "either");
 
-  ipcMain.handle("player:clearPlaybackCheckpoint", (_event, movieId: string) => {
+  guardedHandle("player:clearPlaybackCheckpoint", (_event, movieId: string) => {
     database.clearPlaybackCheckpoint(movieId);
-  });
+  }, "either");
 
   // ── Subtitle directories + local subtitle scan ───────────────────────────
   // These handlers were lost from the checkout; the renderer's Settings UI
   // (useMediaActions) and preload exposes were still calling them. Behavior
   // follows the scanner's own matching convention (libraryScanner.ts).
-  ipcMain.handle("subtitle:addDir", async (event) => {
+  guardedHandle("subtitle:addDir", async (event) => {
     if (!mainWindow || event.sender !== mainWindow.webContents) throw new Error("Use Settings in the main app.");
     const result = await dialog.showOpenDialog(mainWindow, {
       title: "Add subtitle directory",
@@ -1837,13 +1900,13 @@ const linkActressMovies = require("../services/actressMovies.cjs").createActress
     return buildShellState();
   });
 
-  ipcMain.handle("subtitle:removeDir", async (event, dir: string) => {
+  guardedHandle("subtitle:removeDir", async (event, dir: string) => {
     if (!mainWindow || event.sender !== mainWindow.webContents) throw new Error("Use Settings in the main app.");
     database.setSubtitleDirs(database.getSubtitleDirs().filter(existing => existing !== dir));
     return buildShellState();
   });
 
-  ipcMain.handle("subtitle:scan", async (event) => {
+  guardedHandle("subtitle:scan", async (event) => {
     if (!mainWindow || event.sender !== mainWindow.webContents) throw new Error("Use Settings in the main app.");
     const candidates: Array<{ stem: string; path: string; language: string }> = [];
     for (const dir of database.getSubtitleDirs()) {
@@ -1881,7 +1944,7 @@ const linkActressMovies = require("../services/actressMovies.cjs").createActress
     return result;
   });
 
-  ipcMain.handle("movies:addFiles", async () => {
+  guardedHandle("movies:addFiles", async () => {
     const result = await dialog.showOpenDialog(mainWindow!, {
       title: "Add video files",
       properties: ["openFile", "multiSelections"]
@@ -1890,7 +1953,7 @@ const linkActressMovies = require("../services/actressMovies.cjs").createActress
     return registerLocalFiles(database, result.filePaths, "normal");
   });
 
-  ipcMain.handle("player:getFileUrl", (_event, filePath: string, folderPath?: string | null): string => {
+  guardedHandle("player:getFileUrl", (_event, filePath: string, folderPath?: string | null): string => {
     const resolvedPath =
       path.isAbsolute(filePath)
         ? filePath
@@ -1899,9 +1962,9 @@ const linkActressMovies = require("../services/actressMovies.cjs").createActress
           : filePath;
     const fileUrl = pathToFileURL(path.resolve(resolvedPath)).href;
     return fileUrl.replace(/^file:/, "mla-media:");
-  });
+  }, "either");
 
-  ipcMain.handle("player:convertToMp4", async (_event, filePath: string): Promise<{ ok: boolean; url?: string; error?: string }> => {
+  guardedHandle("player:convertToMp4", async (_event, filePath: string): Promise<{ ok: boolean; url?: string; error?: string }> => {
     try {
       const outputPath = buildTranscodeOutputPath(filePath);
       if (!fs.existsSync(outputPath) || fs.statSync(outputPath).size === 0) {
@@ -1932,9 +1995,9 @@ const linkActressMovies = require("../services/actressMovies.cjs").createActress
         error: error instanceof Error ? error.message : "Unknown conversion error"
       };
     }
-  });
+  }, "either");
 
-  ipcMain.handle("subtitle:generateForMovie", async (_event, movieId: string, options: SubtitleGenerationOptions): Promise<SubtitleGenerationResult> => {
+  guardedHandle("subtitle:generateForMovie", async (_event, movieId: string, options: SubtitleGenerationOptions): Promise<SubtitleGenerationResult> => {
     const movie = database.getMovie(movieId);
     if (!movie) {
       return {
@@ -1966,8 +2029,8 @@ const linkActressMovies = require("../services/actressMovies.cjs").createActress
     return runSubtitleGeneration(movie, options);
   });
 
-  ipcMain.handle("processing:getState", (): MediaProcessingQueueState => mediaProcessingQueue.state());
-  ipcMain.handle("processing:enqueueMovie", (_event, movieId: string): MediaProcessingQueueState => {
+  guardedHandle("processing:getState", (): MediaProcessingQueueState => mediaProcessingQueue.state());
+  guardedHandle("processing:enqueueMovie", (_event, movieId: string): MediaProcessingQueueState => {
     // Manual request: publish right away so the queue badge updates on click.
     mediaProcessingQueue.enqueueAutomatic(movieId, true);
     return mediaProcessingQueue.state();
@@ -1975,41 +2038,44 @@ const linkActressMovies = require("../services/actressMovies.cjs").createActress
 
   // Generation Center entry points. Subtitle jobs carry the operator's
   // settings so the queue runs exactly what was picked on the form.
-  ipcMain.handle("processing:enqueueSubtitle", (_event, movieId: string, settings: SubtitleQueueOptions): MediaJobEnqueueResult => {
+  guardedHandle("processing:enqueueSubtitle", (_event, movieId: string, settings: SubtitleQueueOptions): MediaJobEnqueueResult => {
     if (!database.getMovie(movieId)) {
       return { queue: mediaProcessingQueue.state(), jobId: null };
     }
     const jobId = mediaProcessingQueue.enqueue(movieId, "generate-subtitle", settings, true);
     return { queue: mediaProcessingQueue.state(), jobId };
   });
-  ipcMain.handle("processing:cancelJob", (_event, jobId: string): MediaProcessingQueueState => {
+  guardedHandle("processing:cancelJob", (_event, jobId: string): MediaProcessingQueueState => {
     mediaProcessingQueue.cancel(jobId);
     return mediaProcessingQueue.state();
   });
-  ipcMain.handle("processing:retryJob", (_event, jobId: string): MediaProcessingQueueState => {
+  guardedHandle("processing:retryJob", (_event, jobId: string): MediaProcessingQueueState => {
     mediaProcessingQueue.retry(jobId);
     return mediaProcessingQueue.state();
   });
-  ipcMain.handle("processing:removeJob", (_event, jobId: string): MediaProcessingQueueState => {
+  guardedHandle("processing:removeJob", (_event, jobId: string): MediaProcessingQueueState => {
     mediaProcessingQueue.remove(jobId);
     return mediaProcessingQueue.state();
   });
-  ipcMain.handle("processing:clearFinished", (): MediaProcessingQueueState => {
+  guardedHandle("processing:clearFinished", (): MediaProcessingQueueState => {
     mediaProcessingQueue.clearFinished();
     return mediaProcessingQueue.state();
   });
+  guardedHandle("processing:setPaused", (_event, value: boolean): MediaProcessingQueueState => {
+    return mediaProcessingQueue.setPaused(value);
+  });
 
-  ipcMain.handle("subtitle:getRuntimeStatus", async (): Promise<SubgenRuntimeStatus> => getSubgenRuntimeStatus());
+  guardedHandle("subtitle:getRuntimeStatus", async (): Promise<SubgenRuntimeStatus> => getSubgenRuntimeStatus());
 
-  ipcMain.handle("subtitle:getModelAvailability", async (_event, model: SubtitleGenerationOptions["model"]): Promise<SubtitleModelAvailability> => {
+  guardedHandle("subtitle:getModelAvailability", async (_event, model: SubtitleGenerationOptions["model"]): Promise<SubtitleModelAvailability> => {
     return getSubtitleModelAvailability(model);
   });
 
-  ipcMain.handle("subtitle:downloadModel", async (_event, model: SubtitleGenerationOptions["model"]): Promise<SubtitleModelDownloadResult> => {
+  guardedHandle("subtitle:downloadModel", async (_event, model: SubtitleGenerationOptions["model"]): Promise<SubtitleModelDownloadResult> => {
     return downloadSubtitleModel(model);
   });
 
-  ipcMain.handle("subtitle:previewOutput", async (_event, movieId: string, options: SubtitleGenerationOptions): Promise<SubtitleGenerationPreview> => {
+  guardedHandle("subtitle:previewOutput", async (_event, movieId: string, options: SubtitleGenerationOptions): Promise<SubtitleGenerationPreview> => {
     const movie = database.getMovie(movieId);
     if (!movie) {
       return {
@@ -2021,17 +2087,17 @@ const linkActressMovies = require("../services/actressMovies.cjs").createActress
     return resolveSubtitleOutputPath(movie, options);
   });
 
-  ipcMain.handle("subtitle:getTranslationSettings", async (): Promise<SubtitleTranslationSettings> => getSubtitleTranslationSettings());
-  ipcMain.handle("subtitle:saveTranslationSettings", async (_event, input: SubtitleTranslationSettingsInput): Promise<SubtitleTranslationSettings> => saveSubtitleTranslationSettings(input));
-  ipcMain.handle("subtitle:getTranslationStatus", async (): Promise<SubtitleTranslationModelStatus> => {
+  guardedHandle("subtitle:getTranslationSettings", async (): Promise<SubtitleTranslationSettings> => getSubtitleTranslationSettings());
+  guardedHandle("subtitle:saveTranslationSettings", async (_event, input: SubtitleTranslationSettingsInput): Promise<SubtitleTranslationSettings> => saveSubtitleTranslationSettings(input));
+  guardedHandle("subtitle:getTranslationStatus", async (): Promise<SubtitleTranslationModelStatus> => {
     return getSubtitleTranslationModelStatus();
   });
 
-  ipcMain.handle("subtitle:downloadTranslationModel", async (): Promise<SubtitleTranslationModelDownloadResult> => {
+  guardedHandle("subtitle:downloadTranslationModel", async (): Promise<SubtitleTranslationModelDownloadResult> => {
     return downloadSubtitleTranslationModel();
   });
 
-  ipcMain.handle("subtitle:translateForMovie", async (_event, movieId: string, options: SubtitleTranslationOptions): Promise<SubtitleTranslationResult> => {
+  guardedHandle("subtitle:translateForMovie", async (_event, movieId: string, options: SubtitleTranslationOptions): Promise<SubtitleTranslationResult> => {
     const movie = database.getMovie(movieId);
     if (!movie) {
       return { ok: false, message: "Movie not found.", subtitlePath: null, sourceLanguage: null };
@@ -2079,8 +2145,72 @@ app.whenReady().then(() => {
   //      the media element's progressive buffering degrade.
   // protocol.handle() (rather than registerFileProtocol) is what lets us set
   // those headers and stream ranges.
+  //
+  // SECURITY: the built-in browser loads external websites into their own
+  // session. Without restrictions, any page could fetch("mla-media:///C:/…")
+  // and read arbitrary local files, because the handler answered with
+  // `Access-Control-Allow-Origin: *` and no path checks. Two guards close
+  // that hole while keeping playback working:
+  //   1. ORIGIN — only requests from the app's own renderer (or its media
+  //      elements, which send no Origin but do send Sec-Fetch-Site: none/same-origin)
+  //      are served; cross-site initiators get 403.
+  //   2. PATH ALLOWLIST — the resolved file must live inside a configured
+  //      library root, a subtitle dir, or the app's poster cache. Everything
+  //      else is 403, so even a compromised renderer cannot read arbitrary files.
+  const rendererOrigins = new Set(
+    [
+      process.env.ELECTRON_RENDERER_URL ? new URL(process.env.ELECTRON_RENDERER_URL).origin : null,
+      app.isPackaged ? "app://" : null
+    ].filter((value): value is string => typeof value === "string")
+  );
+  const isAllowedMediaPath = (candidate: string): boolean => {
+    const resolved = path.resolve(candidate);
+    // Movies already registered in the library are always playable, even when
+    // their file sits outside the current roots (a root may have been changed
+    // or removed after the movie was imported). Without this, the player
+    // silently 403s on every one of those files.
+    if (database.findMovieIdBySourcePath(resolved)) return true;
+    const roots = [
+      ...database.getRoots().normal,
+      ...database.getRoots().gentle,
+      ...database.getSubtitleDirs(),
+      path.join(app.getPath("userData"), "poster-cache")
+    ];
+    return roots.some(root => {
+      const base = path.resolve(root);
+      const relative = path.relative(base, resolved);
+      return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
+    });
+  };
+  const isTrustedMediaRequest = (request: Request): boolean => {
+    const origin = request.headers.get("origin");
+    // crossOrigin="anonymous" makes <video> send Origin: null on the app://
+    // scheme. Treating that as hostile broke every video in the packaged app.
+    if (origin && origin !== "null") {
+      return rendererOrigins.has(origin) || origin.startsWith("app:");
+    }
+    // Media elements / navigation fetches may omit Origin; the fetch metadata
+    // header still tells us who initiated. "none" = browser UI or media element
+    // inside our renderer; "same-origin"/"same-site" = our own pages.
+    const site = request.headers.get("sec-fetch-site");
+    return site === null || site === "none" || site === "same-origin" || site === "same-site";
+  };
   protocol.handle("mla-media", async (request) => {
+    // Echo the requesting origin so CORS always matches the element's Origin
+    // (including the literal "null" sent by app:// media elements). isTrusted-
+    // MediaRequest has already rejected anything outside our own windows.
+    const requestOrigin = request.headers.get("origin");
+    const headers: Record<string, string> = {
+      "Access-Control-Allow-Origin": requestOrigin ?? (rendererOrigins.values().next().value ?? "*"),
+      "Access-Control-Allow-Methods": "GET, HEAD, OPTIONS",
+      "Access-Control-Allow-Headers": "*",
+      "Access-Control-Expose-Headers": "Content-Range, Content-Length, Accept-Ranges",
+      "Accept-Ranges": "bytes"
+    };
     try {
+      if (!isTrustedMediaRequest(request)) {
+        return new Response("Forbidden", { status: 403, headers });
+      }
       const parsed = new URL(request.url);
       let filePath: string;
 
@@ -2095,18 +2225,14 @@ app.whenReady().then(() => {
         filePath = fileURLToPath(fileUrl);
       }
 
+      if (!isAllowedMediaPath(filePath)) {
+        return new Response("Forbidden", { status: 403, headers });
+      }
+
       // CORS: this is what un-taints the element for Web Audio. It has to be
       // on every response, including errors — the player's <video> asks for
       // CORS mode (crossOrigin="anonymous"), so a header-less 404 surfaces as
       // a CORS failure instead of the real "file missing" media error.
-      const headers: Record<string, string> = {
-        "Access-Control-Allow-Origin": "*",
-        "Access-Control-Allow-Methods": "GET, HEAD, OPTIONS",
-        "Access-Control-Allow-Headers": "*",
-        "Access-Control-Expose-Headers": "Content-Range, Content-Length, Accept-Ranges",
-        "Accept-Ranges": "bytes"
-      };
-
       const stat = await fsp.stat(filePath);
       if (!stat.isFile()) {
         return new Response(`Not a file: ${filePath}`, { status: 404, headers });
@@ -2181,7 +2307,9 @@ app.whenReady().then(() => {
   }, 300);
   // Automatic conversion/subtitle probing is deliberately deferred until the
   // window is usable, then queued in small batches so a large library does
-  // not monopolize startup CPU or flood the processing queue.
+  // not monopolize startup CPU or flood the processing queue. The queue starts
+  // paused (see createMediaProcessingQueue), so these jobs sit waiting until
+  // the operator presses Resume in the Generation Centre.
   setTimeout(() => {
     const movies = database.listMovies({ includeGentle: false, limit: Number.MAX_SAFE_INTEGER });
     let index = 0;
@@ -2209,6 +2337,11 @@ app.on("window-all-closed", () => {
 });
 
 app.on("before-quit", () => {
+  // Cancel any in-flight scan so its child processes stop spawning.
+  if (activeScanToken) activeScanToken.cancelled = true;
+  // Kill every child process (Whisper transcription, ffmpeg conversion) so
+  // closing the app never leaves orphaned binaries running in the background.
+  killAllChildProcesses();
   database?.stopMissingSweepTimer();
   database?.close();
 });
