@@ -69,6 +69,22 @@ describe("real-world release naming", () => {
     expect(extractVideoId("我的美少女健身教練 梁佳芯")).toBeNull();
     expect(extractVideoId("中秋大團聚 孟若羽")).toBeNull();
   });
+
+  it("does not turn a European release year into a movie code", () => {
+    expect(extractVideoId("Amelie.2001.1080p.BluRay.x264-GROUP")).toBeNull();
+    expect(extractVideoId("Intouchables 2011 FRENCH 720p WEB-DL")).toBeNull();
+    expect(extractVideoId("Das Boot 1981 1080p BluRay x264")).toBeNull();
+  });
+
+  it("does not turn a number in a European title into a movie code", () => {
+    expect(extractVideoId("Apollo 13 1995 1080p BluRay x264-GROUP")).toBeNull();
+    expect(extractVideoId("Oceans 11 2001 1080p BluRay")).toBeNull();
+    expect(extractVideoId("The 100 2014 1080p WEB-DL")).toBeNull();
+  });
+
+  it("still reads a hyphenated JAV code next to a year", () => {
+    expect(extractVideoId("SSIS-123 2020 1080p")).toBe("SSIS-123");
+  });
 });
 
 describe("path-aware extraction", () => {

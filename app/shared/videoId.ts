@@ -23,8 +23,47 @@ const EXCLUDED_PREFIXES = new Set([
   "MP4",
   "MKV",
   "AV1",
-  "PART"
+  "PART",
+  // European / mainstream release language and source tokens.
+  "BDRIP",
+  "BRRIP",
+  "HDRIP",
+  "HDTV",
+  "WEBDL",
+  "XVID",
+  "DIVX",
+  "DTSHD",
+  "TRUEHD",
+  "FLAC",
+  "EAC3",
+  "MULTI",
+  "SUBBED",
+  "DUBBED",
+  "VOSTFR",
+  "TRUEFRENCH",
+  "SUBFRENCH",
+  "FRENCH",
+  "GERMAN",
+  "SPANISH",
+  "ITALIAN",
+  "PORTUGUESE",
+  "DUTCH",
+  "SWEDISH",
+  "DANISH",
+  "NORWEGIAN",
+  "FINNISH",
+  "POLISH",
+  "RUSSIAN",
+  "EUROPEAN",
+  "EXTENDED",
+  "UNRATED",
+  "PROPER",
+  "REPACK"
 ]);
+
+/** Quality / source / language tags that mark a mainstream release filename. */
+const RELEASE_TAG_PATTERN =
+  /(?:^|[^A-Z0-9])(?:2160P|1080P|720P|480P|4K|BLURAY|BDRIP|BRRIP|WEBRIP|WEB[ -]?DL|HDTV|DVDRIP|HDRIP|X264|X265|H264|H265|HEVC|AVC|REMUX|XVID|DIVX|AAC|AC3|EAC3|DTS|DDP|TRUEHD|ATMOS|HDR10?|10BIT|MULTI|VOSTFR|TRUEFRENCH|SUBFRENCH|FRENCH|GERMAN|SPANISH|ITALIAN|PORTUGUESE|DUTCH|SWEDISH|DANISH|NORWEGIAN|FINNISH|POLISH|RUSSIAN|EUROPEAN)(?=$|[^A-Z0-9])/;
 
 const EXCLUDED_STRICT_PREFIXES = new Set([
   "BEST",
@@ -205,6 +244,18 @@ function collectCandidates(value: string, strict: boolean): string[] {
 
   for (const match of normalized.matchAll(classicPattern)) {
     const [, prefix, digits, suffix] = match;
+    // In a release name, a spaced number is part of the title or the release
+    // year (`Amelie 2001 1080p`, `Apollo 13 1995 1080p`), not a code. A
+    // hyphenated code next to a release tag (`SSIS-123 2020 1080p`) stays.
+    const digitsIndex = match[0].indexOf(digits, prefix.length);
+    const separator = match[0][digitsIndex - 1] ?? "";
+    if (
+      !strict &&
+      separator === " " &&
+      RELEASE_TAG_PATTERN.test(normalized)
+    ) {
+      continue;
+    }
     const base = `${prefix}-${digits}`;
     sink.add(base);
     if (suffix && !DECORATION_SUFFIX_PATTERN.test(suffix)) {

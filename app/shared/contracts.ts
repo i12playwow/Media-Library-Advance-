@@ -584,9 +584,10 @@ export interface ScanAutomationOptions {
   preferredSubtitleLanguage: SubtitleLanguagePreference;
   addToNormalModeLibrary: boolean;
   addToGentleModeLibrary: boolean;
-  /** When true (default), files without a recognizable JAV-style code in the
-   *  filename or parent folder are skipped during scanning. Set to false to
-   *  import all video files regardless of filename pattern. */
+  /** When true (default), files without a recognizable JAV-style code or a
+   *  European movie release name (title + year + quality tag) in the filename
+   *  or parent folder are skipped during scanning. Set to false to import all
+   *  video files regardless of filename pattern. */
   javOnly?: boolean;
   /** When true, online metadata (title from JAVDatabase, JavDB, IMDb, or TMDB)
    *  is used to rename the file and folder before placing it in the library.

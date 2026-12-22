@@ -1288,7 +1288,13 @@ function cleanJavDbTitle(documentTitle: string, videoId: string): string | undef
 }
 
 function normalize(value: string): string {
-  return value.toLowerCase().replace(/[^a-z0-9]+/g, "");
+  // Fold accents so a European title matches its ASCII filename spelling:
+  // `Amélie` and `Amelie` must compare equal for the IMDb / TMDB check.
+  return value
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "");
 }
 
 function createFallbackProgress(currentFile: string): ScanProgress {

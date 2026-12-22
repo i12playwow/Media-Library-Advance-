@@ -1170,6 +1170,20 @@ function parseMetadata(stem: string, filePath?: string): ParsedMetadata {
     .replace(/\((?:\d+)\)/g, " ")
     .replace(/\s+/g, " ")
     .trim();
+  // Mainstream / European release names carry a year plus quality/language
+  // tags and a release-group suffix (`Movie.2011.1080p.BluRay.x264-GROUP`).
+  // Remove the group suffix before the title is built so it is not searched.
+  const isReleaseName =
+    /\b(19\d{2}|20\d{2})\b/.test(withoutDuplicateMarkers) &&
+    /\b(?:2160p|1080p|720p|480p|4k|bluray|bdrip|brrip|webrip|web[- ]?dl|hdtv|dvdrip|hdrip|x264|x265|h264|h265|hevc|avc|remux|xvid|divx|multi|vostfr|subfrench|truefrench|french|german|spanish|italian|portuguese|dutch|swedish|danish|norwegian|finnish|polish|russian|european)\b/i.test(withoutDuplicateMarkers);
+  // Do not treat a quality tag at the end (`WEB-DL`, `1080p`) as a group name.
+  const releaseTokenPattern =
+    /^(?:2160p|1080p|720p|480p|4k|bluray|bdrip|brrip|webrip|web[- ]?dl|web|hdtv|dvdrip|hdrip|x264|x265|h264|h265|hevc|avc|remux|xvid|divx|aac|ac3|eac3|dts|dts-hd|ddp|truehd|atmos|hdr10?|10bit|multi|dual|dl|subbed|dubbed|vostfr|subfrench|truefrench|french|german|spanish|italian|portuguese|dutch|swedish|danish|norwegian|finnish|polish|russian|european|proper|repack|extended|unrated)$/i;
+  const withoutReleaseGroup = isReleaseName
+    ? withoutDuplicateMarkers.replace(/[- ]([A-Za-z0-9]{2,20})$/, (match, token) =>
+        releaseTokenPattern.test(token) ? match : ""
+      )
+    : withoutDuplicateMarkers;
   // Prefer the filename, then walk up the path: libraries frequently store an
   // opaque filename (`001011`) inside a folder that carries the real code
   // (`snos-382-uncensored-leak`), and ignoring the folder leaves the movie
@@ -1177,13 +1191,20 @@ function parseMetadata(stem: string, filePath?: string): ParsedMetadata {
   const videoId =
     extractVideoId(withoutDuplicateMarkers) ??
     (filePath ? extractVideoIdFromPath(filePath) : null);
-  const yearMatch = normalized.match(/\b(19\d{2}|20\d{2})\b/);
+  const yearMatches = Array.from(normalized.matchAll(/\b(19\d{2}|20\d{2})\b/g));
+  // Release names put the release year after the title. If the title itself
+  // has a year (`Blade Runner 2049 2017 1080p`), the last year is the release year.
+  const yearMatch = isReleaseName
+    ? yearMatches[yearMatches.length - 1]
+    : yearMatches[0];
   const resolutionMatch = normalized.match(/\b(2160p|1080p|720p|480p|4k)\b/i);
 
-  let title = withoutDuplicateMarkers
-    .replace(/\b(19\d{2}|20\d{2})\b/, "")
+  let title = (isReleaseName
+    ? withoutReleaseGroup.replace(/\b(19\d{2}|20\d{2})\b(?=(?:(?!\b(?:19\d{2}|20\d{2})\b)[\s\S])*$)/, "")
+    : withoutReleaseGroup.replace(/\b(19\d{2}|20\d{2})\b/, "")
+  )
     .replace(
-      /\b(2160p|1080p|720p|480p|4k|bluray|webrip|x264|x265|aac|h264)\b/gi,
+      /\b(2160p|1080p|720p|480p|4k|bluray|bdrip|brrip|webrip|web[- ]?dl|web|hdtv|dvdrip|hdrip|x264|x265|h264|h265|hevc|avc|remux|xvid|divx|aac|ac3|eac3|dts|dts-hd|ddp|truehd|atmos|hdr10?|10bit|multi|dual|dl|subbed|dubbed|vostfr|truefrench|subfrench|french|german|spanish|italian|portuguese|dutch|swedish|danish|norwegian|finnish|polish|russian|european|proper|repack|extended|unrated)\b/gi,
       ""
     )
     .replace(/\b\d{5,8}(?=\s+[A-Z]{2,10}[- ]?\d{2,6}\b)/gi, "")
@@ -1225,7 +1246,9 @@ async function resolveOnlineImportMetadata(
   sourcePath: string,
   metadataSettings: MetadataSettings
 ): Promise<OnlineMovieMetadata | null> {
-  if (!videoId) {
+  // Mainstream / European movies have no release code; use their parsed title
+  // (and year) for the IMDb / TMDB lookup instead of skipping metadata.
+  if (!videoId && !title.trim()) {
     return null;
   }
   try {

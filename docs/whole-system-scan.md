@@ -2,7 +2,7 @@
 
 Open **Scan library**, choose **Whole system — connected drives, no moving**, select options, and click **Scan whole system (no moving)**. Gentle mode must be unlocked before importing into it.
 
-The scanner discovers accessible connected drives and catalogs recognized JAV filenames or immediate movie folders at their original paths. Unidentified files are skipped. Matching local subtitles are registered for CC indicators. Existing movie paths retain their library mode and metadata.
+The scanner discovers accessible connected drives and catalogs recognized JAV filenames or immediate movie folders at their original paths. It also recognizes European movie release names (a title, a year, and a quality/source tag such as `Movie.Name.2011.1080p.BluRay`, or a `Title (2011)` folder). Unidentified files are skipped. Mainstream release names use title and year for IMDb/TMDB metadata instead of a JAV code. Matching local subtitles are registered for CC indicators. Existing movie paths retain their library mode and metadata.
 
 The scan options include:
 

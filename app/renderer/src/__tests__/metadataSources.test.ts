@@ -352,6 +352,33 @@ describe("keyless poster sources", () => {
     expect(fetchMock.mock.calls.some(([url]) => String(url).includes("themoviedb.org"))).toBe(false);
   });
 
+  it("matches an accented European title to its ASCII filename spelling", async () => {
+    fetchMock.mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes("v2.sg.media-imdb.com/suggestion")) {
+        return jsonResponse({
+          d: [
+            {
+              l: "Amélie",
+              y: 2001,
+              qid: "movie",
+              i: { imageUrl: "https://m.media-amazon.com/images/amelie.jpg" }
+            }
+          ]
+        });
+      }
+      throw new Error(`unexpected fetch ${url}`);
+    });
+
+    const metadata = await metadataService.resolveOnlineMovieMetadata(
+      { title: "Amelie", year: 2001, sourcePath: "C:/lib/Amelie 2001 1080p BluRay/movie.mkv", videoId: null },
+      makeSettings()
+    );
+
+    expect(metadata?.source).toBe("imdb");
+    expect(metadata?.posterUrl).toBe("https://m.media-amazon.com/images/amelie.jpg");
+  });
+
   it("prefers the year-matching IMDb candidate when titles tie", async () => {
     fetchMock.mockImplementation(async (input) => {
       const url = String(input);

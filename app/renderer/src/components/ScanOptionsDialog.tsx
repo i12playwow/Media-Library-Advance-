@@ -4,14 +4,14 @@ import { useUiPreferences } from "../hooks/useUiPreferences";
 const scanDialogZh: Record<string, string> = {
   "Original locations on connected drives": "已连接磁盘上的原始位置",
   Scan: "扫描", "Normal mode": "普通模式", "Gentle mode": "温和模式", setup: "设置",
-  'JAV-only scan: files without a recognizable movie code in the filename or immediate folder are skipped. Turn off "JAV-only" below to import all video files.': "仅扫描 JAV：文件名或当前文件夹中没有可识别番号的文件将被跳过。关闭下方“仅扫描 JAV”即可导入所有视频文件。",
+  'JAV-only scan: files without a recognizable movie code or a European movie release name (title + year + quality tag) in the filename or immediate folder are skipped. Turn off "JAV-only" below to import all video files.': "仅扫描 JAV：文件名或当前文件夹中没有可识别番号或欧洲电影发布名（片名 + 年份 + 画质标记）的文件将被跳过。关闭下方「仅扫描 JAV」即可导入所有视频文件。",
   "All video files will be imported regardless of filename pattern.": "无论文件名格式如何，都会导入所有视频文件。", " Original files are kept.": " 原始文件将保留。",
   "Whole system": "整个系统", "Saved folders": "已保存的文件夹", "New folder": "新文件夹", Normal: "普通", Gentle: "温和",
   "Scan source": "扫描来源", "Whole system — connected drives, no moving": "整个系统 — 扫描已连接的磁盘，不移动文件", "Scan saved library folders": "扫描已保存的媒体库文件夹", "Choose a new folder": "选择新文件夹",
   "Library folder destination": "媒体库目标文件夹", "Original video locations — no destination folder needed": "视频原始位置 — 无需目标文件夹", "Not set. Imported files stay under the scanned root unless organization options move them.": "尚未设置。除非整理选项移动文件，否则导入的文件会保留在扫描根目录下。", "Set a library path in Settings ": "请在设置中设置媒体库路径 ", "Library storage": "媒体库存储",
   "File handling": "文件处理", "Use your filename template to rename videos and matching sidecars in their current folders.": "使用文件名模板，在当前文件夹中重命名视频及匹配的附属文件。", "Videos and matched subtitles will be moved into your library folder structure.": "视频及匹配的字幕将移动到媒体库文件夹结构中。", "Videos and local subtitles stay at their original paths. Optional MP4 conversion creates a new file and keeps the original. No renaming or poster sidecars. Duplicate cleanup runs only if you select it below. Optional subtitle downloads add a new file beside the video.": "视频和本地字幕保留在原路径。可选的 MP4 转换会生成新文件并保留原文件。不重命名或添加海报附属文件。只有在下方选择后才会清理重复文件。可选下载的字幕会作为新文件放在视频旁边。",
   "Scan options": "扫描选项", "Import in place — keep files in their original folders": "原位导入 — 文件保留在原文件夹", "Rename only — keep files in their current folders": "仅重命名 — 文件保留在当前文件夹", "Move and rename files into library folders": "将文件移动并重命名到媒体库文件夹",
-  "JAV-only scan — skip files without a recognizable movie code (e.g. ABC-123, FC2-PPV-123456)": "仅扫描 JAV — 跳过没有可识别番号的文件（例如 ABC-123、FC2-PPV-123456）", "Skip portrait videos — vertical videos are not added to the library": "跳过竖屏视频 — 竖屏视频不会加入媒体库", "Auto-rename using metadata — use online title (JAVDatabase, JavDB, IMDb, TMDB) for file and folder names": "根据元数据自动重命名 — 使用在线标题（JAVDatabase、JavDB、IMDb、TMDB）作为文件和文件夹名称",
+  "JAV-only scan — skip files without a recognizable movie code (e.g. ABC-123, FC2-PPV-123456) or European movie release name (e.g. Movie.Name.2011.1080p.BluRay)": "仅扫描 JAV — 跳过没有可识别番号（例如 ABC-123、FC2-PPV-123456）或欧洲电影发布名（例如 Movie.Name.2011.1080p.BluRay）的文件", "Skip portrait videos — vertical videos are not added to the library": "跳过竖屏视频 — 竖屏视频不会加入媒体库", "Auto-rename using metadata — use online title (JAVDatabase, JavDB, IMDb, TMDB) for file and folder names": "根据元数据自动重命名 — 使用在线标题（JAVDatabase、JavDB、IMDb、TMDB）作为文件和文件夹名称",
   "Skip unfinished or damaged videos (checks file stability and video data)": "跳过未完成或损坏的视频（检查文件稳定性和视频数据）", "Prefer better quality": "优先选择更高画质", "Auto-resolve duplicate videos — keep highest resolution in library; keep all files on disk": "自动处理重复视频 — 媒体库中保留最高分辨率版本；磁盘上的所有文件均保留", "Auto-resolve duplicates and keep the best file (deletes lower-quality duplicates)": "自动处理重复项并保留最佳文件（删除较低画质的重复文件）", "Scan all subfolders": "扫描所有子文件夹", "Resolve long file paths for new MP4 and subtitle files (keep originals unchanged)": "为新建的 MP4 和字幕文件解决路径过长问题（原文件保持不变）", "Resolve long file paths (applies when moving or renaming)": "解决文件路径过长问题（移动或重命名时生效）", "Convert to MP4 — keep original file": "转换为 MP4 — 保留原文件", "Auto-match local subtitle files": "自动匹配本地字幕文件", "Download from SubtitleCat when no local subtitle matches": "没有匹配的本地字幕时从 SubtitleCat 下载", "Preferred SubtitleCat language": "SubtitleCat 首选语言",
   "Chinese Simplified": "简体中文", "Chinese Traditional": "繁体中文", Chinese: "中文", English: "英语", Japanese: "日语", Korean: "韩语", French: "法语", Spanish: "西班牙语", German: "德语", Portuguese: "葡萄牙语", Thai: "泰语", Vietnamese: "越南语", Indonesian: "印度尼西亚语", Arabic: "阿拉伯语", Russian: "俄语", Italian: "意大利语",
   "Add to Normal Mode": "添加到普通模式", "Add to Gentle Mode": "添加到温和模式", "Scan whole system (no moving)": "扫描整个系统（不移动文件）", "Rescan saved folders": "重新扫描已保存的文件夹", "Scan chosen folder": "扫描所选文件夹", Cancel: "取消"
@@ -56,7 +56,7 @@ export function ScanOptionsDialog({
             <h3>{text(pendingScanMode === "normal" ? "Normal mode" : "Gentle mode")} {text("setup")}</h3>
             <p className="subtle">
               {text(scanOptionsDraft.javOnly !== false
-                ? "JAV-only scan: files without a recognizable movie code in the filename or immediate folder are skipped. Turn off \"JAV-only\" below to import all video files."
+                ? "JAV-only scan: files without a recognizable movie code or a European movie release name (title + year + quality tag) in the filename or immediate folder are skipped. Turn off \"JAV-only\" below to import all video files."
                 : "All video files will be imported regardless of filename pattern.")}
               {text(" Original files are kept.")}
             </p>
@@ -175,7 +175,7 @@ export function ScanOptionsDialog({
                 onChange={(e) => onChangeScanOption("javOnly", e.target.checked)}
                 type="checkbox"
               />
-              <span>{text("JAV-only scan — skip files without a recognizable movie code (e.g. ABC-123, FC2-PPV-123456)")}</span>
+              <span>{text("JAV-only scan — skip files without a recognizable movie code (e.g. ABC-123, FC2-PPV-123456) or European movie release name (e.g. Movie.Name.2011.1080p.BluRay)")}</span>
             </label>
             <label className="toggle-field">
               <input
