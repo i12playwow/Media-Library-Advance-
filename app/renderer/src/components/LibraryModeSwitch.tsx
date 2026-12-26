@@ -1,6 +1,5 @@
 import React from 'react';
-import { t } from '../../../shared/uiStrings';
-import { useUiPreferences } from '../hooks/useUiPreferences';
+import { useT } from "../hooks/useT";
 import { useLibraryCounts } from './LibraryCounts';
 
 export function LibraryModeSwitch({
@@ -12,8 +11,7 @@ export function LibraryModeSwitch({
   compact?: boolean;
 }) {
   const api = window.desktopApi;
-  const { uiLanguage } = useUiPreferences();
-  const tr = (key: string) => t(key, uiLanguage);
+  const tr = useT();
   const read = () => api?.getLibraryViewMode?.() === 'gentle' && gentleUnlocked ? 'gentle' : 'normal';
   const [mode, setMode] = React.useState(read);
   const totals = useLibraryCounts(gentleUnlocked, mode);

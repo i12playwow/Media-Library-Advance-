@@ -28,7 +28,7 @@ class CancelledJobError extends Error {
 }
 
 const SUBTITLE_DEFAULTS: SubtitleQueueOptions = {
-  language: "auto",
+  language: "ja",
   model: "small",
   outputMode: "library-default"
 };
@@ -41,6 +41,10 @@ function describeSubtitleJob(settings: SubtitleQueueOptions): string {
 
 export function createMediaProcessingQueue(database: DatabaseClient, options: QueueOptions) {
   let running = false;
+  // The queue starts paused so the app does not resume transcription on
+  // launch. The operator presses Resume in the Generation Centre to start
+  // pumping queued jobs.
+  let paused = true;
 
   // Per-job subtitle settings, keyed by job id. Only the head job is ever
   // consumed, so the map stays tiny; entries are dropped once their job
@@ -76,11 +80,10 @@ export function createMediaProcessingQueue(database: DatabaseClient, options: Qu
   }
 
   function mapJob(row: ReturnType<DatabaseClient["listMediaProcessingJobs"]>[number]): MediaProcessingJob {
-    const movie = database.getMovie(row.movie_id);
     return {
       id: row.id,
       movieId: row.movie_id,
-      movieTitle: movie?.title ?? "Unknown movie",
+      movieTitle: database.getMovieTitle(row.movie_id) ?? "Unknown movie",
       kind: row.kind as MediaProcessingJobKind,
       status: row.status as MediaProcessingJob["status"],
       progress: row.progress,
@@ -91,8 +94,12 @@ export function createMediaProcessingQueue(database: DatabaseClient, options: Qu
     };
   }
 
+  // Large enough to hold the whole queue, so counts and job actions still
+  // work when more than the old 500-job window is waiting.
+  const JOB_LIST_LIMIT = 5000;
+
   function state(): MediaProcessingQueueState {
-    return { jobs: database.listMediaProcessingJobs().map(mapJob), running };
+    return { jobs: database.listMediaProcessingJobs(JOB_LIST_LIMIT).map(mapJob), running, paused };
   }
 
   function publish(): void {
@@ -116,7 +123,7 @@ export function createMediaProcessingQueue(database: DatabaseClient, options: Qu
    *  when the underlying process returns. Converts never enqueue follow-ups
    *  after a cancel. */
   function cancel(jobId: string): void {
-    const job = database.listMediaProcessingJobs(500).find((row) => row.id === jobId);
+    const job = database.listMediaProcessingJobs(JOB_LIST_LIMIT).find((row) => row.id === jobId);
     if (!job) return;
     if (job.status === "queued") {
       subtitleSettings.delete(jobId);
@@ -132,7 +139,7 @@ export function createMediaProcessingQueue(database: DatabaseClient, options: Qu
 
   /** Re-run a failed or cancelled job with the settings it was queued with. */
   function retry(jobId: string): string | null {
-    const job = database.listMediaProcessingJobs(500).find((row) => row.id === jobId);
+    const job = database.listMediaProcessingJobs(JOB_LIST_LIMIT).find((row) => row.id === jobId);
     if (!job || (job.status !== "failed" && job.status !== "cancelled")) return null;
     cancelledJobs.delete(jobId);
     database.updateMediaProcessingJob(jobId, { status: "queued", progress: 0, message: job.message, error: null });
@@ -143,7 +150,7 @@ export function createMediaProcessingQueue(database: DatabaseClient, options: Qu
 
   /** Remove a finished job row from the centre's history. */
   function remove(jobId: string): void {
-    const job = database.listMediaProcessingJobs(500).find((row) => row.id === jobId);
+    const job = database.listMediaProcessingJobs(JOB_LIST_LIMIT).find((row) => row.id === jobId);
     if (!job || job.status === "running" || job.status === "queued") return;
     subtitleSettings.delete(jobId);
     cancelledJobs.delete(jobId);
@@ -159,6 +166,7 @@ export function createMediaProcessingQueue(database: DatabaseClient, options: Qu
 
   async function pump(): Promise<void> {
     if (running) return;
+    if (paused) return;
     const next = database.listMediaProcessingJobs(1).find((job) => job.status === "queued");
     if (!next) {
       publish();
@@ -246,5 +254,14 @@ export function createMediaProcessingQueue(database: DatabaseClient, options: Qu
     enqueueSubtitleIfMissing(movie.id, immediate);
   }
 
-  return { enqueue, enqueueAutomatic, cancel, retry, remove, clearFinished, state };
+  /** Toggle the paused gate. When unpausing, kick the pump so queued jobs
+   *  start immediately. Returns the fresh state for the IPC caller. */
+  function setPaused(value: boolean): MediaProcessingQueueState {
+    paused = value;
+    publishImmediately();
+    if (!paused) void pump();
+    return state();
+  }
+
+  return { enqueue, enqueueAutomatic, cancel, retry, remove, clearFinished, setPaused, state };
 }

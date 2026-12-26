@@ -20,8 +20,8 @@ import type {
 } from "../../../shared/contracts";
 import { SUBTITLE_TRANSLATION_LANGUAGE_LABELS } from "../../../shared/contracts";
 import { resolveMovieTitle } from "../../../shared/titleLanguage";
-import { t } from "../../../shared/uiStrings";
 import { useUiPreferences } from "../hooks/useUiPreferences";
+import { useT } from "../hooks/useT";
 
 const SUBGEN_OUTPUT_DIRECTORY_KEY = "mla-subgen-output-directory";
 const SUBGEN_OUTPUT_FILENAME_KEY = "mla-subgen-output-filename";
@@ -53,12 +53,8 @@ function formatBytes(value: number | null | undefined): string {
 }
 
 export function SearchPage({ gentleUnlocked = false, movies, setSelectedMovieId, setActivePage, onSubtitleGenerated, active }: SearchPageProps) {
-  const { uiLanguage, titleLanguage } = useUiPreferences();
-  const tr = (key: string, values?: Record<string, string | number>) => {
-    let value = t(key, uiLanguage);
-    for (const [name, replacement] of Object.entries(values ?? {})) value = value.replaceAll(`{${name}}`, String(replacement));
-    return value;
-  };
+  const { titleLanguage } = useUiPreferences();
+  const tr = useT();
   const desktopApi = window.desktopApi;
   const [selectedMovieId, setSelectedMovieIdLocal] = useState<string>(movies[0]?.id ?? "");
   const [movieQuery, setMovieQuery] = useState("");
@@ -683,7 +679,6 @@ export function SearchPage({ gentleUnlocked = false, movies, setSelectedMovieId,
             <strong>{tr("search.languageLabel")}</strong>
             <span>
               <select value={language} onChange={(event) => setLanguage(event.target.value as SubtitleGenerationLanguage)}>
-                <option value="auto">{tr("search.languageAuto")}</option>
                 <option value="ja">{tr("search.languageJapanese")}</option>
                 <option value="zh">{tr("search.languageChinese")}</option>
               </select>

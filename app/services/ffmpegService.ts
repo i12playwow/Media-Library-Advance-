@@ -3,6 +3,7 @@ import { spawn } from "node:child_process";
 import path from "node:path";
 import ffmpegStatic from "ffmpeg-static";
 import type { ScanRejectedFile } from "../shared/contracts";
+import { trackChildProcess } from "./childProcessRegistry";
 
 const ffprobeStatic = require("ffprobe-static") as { path: string };
 
@@ -151,10 +152,10 @@ async function runProcess(
   return new Promise((resolve, reject) => {
     const stdoutChunks: Buffer[] = [];
     const stderrChunks: Buffer[] = [];
-    const processHandle = spawn(command, args, {
+    const processHandle = trackChildProcess(spawn(command, args, {
       stdio: options?.inheritOutput ? "inherit" : "pipe",
       windowsHide: true
-    });
+    }));
     let timedOut = false;
     const timer = options?.timeoutMs
       ? setTimeout(() => {

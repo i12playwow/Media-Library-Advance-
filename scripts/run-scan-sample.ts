@@ -24,7 +24,7 @@ async function main() {
 
     const scanOptions = {
       ...DEFAULT_SCAN_OPTIONS,
-      moveRename: false, // safe: don't move or delete files during test
+      fileAction: "inplace" as const, // safe: don't move or delete files during test
       autoResolveDuplicates: false // don't auto-delete during test
     };
 

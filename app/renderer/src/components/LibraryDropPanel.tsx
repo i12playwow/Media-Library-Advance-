@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import type { LibraryMode } from "../../../shared/contracts";
-import { t } from "../../../shared/uiStrings";
-import { useUiPreferences } from "../hooks/useUiPreferences";
+import { useT } from "../hooks/useT";
 
 // Floating drop panel for the library grid: drag one or more selected movie
 // tiles onto a zone to move them between library modes, move them into a
@@ -43,12 +42,7 @@ export function LibraryDropPanel({
   onMoveIdsToFolder,
   onRemoveIds,
 }: LibraryDropPanelProps) {
-  const { uiLanguage } = useUiPreferences();
-  const tr = (key: string, values?: Record<string, string | number>) => {
-    let value = t(key, uiLanguage);
-    for (const [name, replacement] of Object.entries(values ?? {})) value = value.replaceAll(`{${name}}`, String(replacement));
-    return value;
-  };
+    const tr = useT();
   const [position, setPosition] = useState(() => {
     try {
       const saved = localStorage.getItem(POSITION_STORAGE_KEY);

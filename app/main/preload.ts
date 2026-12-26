@@ -113,8 +113,8 @@ openPlayerWindow: (id?: string | null): Promise<{ok:boolean}> => ipcRenderer.inv
     ipcRenderer.invoke("shell:showInFolder", filePath),
   pickScanFolder: (options: ScanAutomationOptions): Promise<ScanSummary> =>
     ipcRenderer.invoke("movies:pickScan", options),
-  listMovies: (query?: string, limit?: number, offset?: number, sortMode?: SortMode): Promise<MovieRecord[]> =>
-    ipcRenderer.invoke("movies:list", { query, limit, offset, sortMode, mode: libraryViewMode }),
+  listMovies: (query?: string, limit?: number, offset?: number, sortMode?: SortMode, shuffleSeed?: number): Promise<MovieRecord[]> =>
+    ipcRenderer.invoke("movies:list", { query, limit, offset, sortMode, shuffleSeed, mode: libraryViewMode }),
   countMovies: (query?: string): Promise<number> =>
     ipcRenderer.invoke("movies:count", { query, mode: libraryViewMode }),
   countMoviesByMode: (query?: string): Promise<MovieModeCounts> =>
@@ -155,6 +155,8 @@ openPlayerWindow: (id?: string | null): Promise<{ok:boolean}> => ipcRenderer.inv
     ipcRenderer.invoke("actress:getPhotos"),
   getActressRegions: (): Promise<Record<string, string>> =>
     ipcRenderer.invoke("actress:getRegions"),
+  getActressAliases: (): Promise<Record<string, string[]>> =>
+    ipcRenderer.invoke("actress:getAliases"),
   getActressRegion: (name: string): Promise<string | null> =>
     ipcRenderer.invoke("actress:getRegion", name),
   refreshActressPhotos: (): Promise<Record<string, string>> =>
@@ -328,6 +330,7 @@ openPlayerWindow: (id?: string | null): Promise<{ok:boolean}> => ipcRenderer.inv
   processingRetryJob: (jobId: string): Promise<MediaProcessingQueueState> => ipcRenderer.invoke("processing:retryJob", jobId),
   processingRemoveJob: (jobId: string): Promise<MediaProcessingQueueState> => ipcRenderer.invoke("processing:removeJob", jobId),
   processingClearFinished: (): Promise<MediaProcessingQueueState> => ipcRenderer.invoke("processing:clearFinished"),
+  processingSetPaused: (paused: boolean): Promise<MediaProcessingQueueState> => ipcRenderer.invoke("processing:setPaused", paused),
   onProcessingChanged: (handler: (state: MediaProcessingQueueState) => void): (() => void) => {
     const listener = (_event: Electron.IpcRendererEvent, state: MediaProcessingQueueState) => handler(state);
     ipcRenderer.on("processing:changed", listener);

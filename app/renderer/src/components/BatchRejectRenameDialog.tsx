@@ -1,6 +1,5 @@
 import React from "react";
-import { t } from "../../../shared/uiStrings";
-import { useUiPreferences } from "../hooks/useUiPreferences";
+import { useT } from "../hooks/useT";
 
 interface BatchRejectRenameDialogProps {
   count: number;
@@ -18,12 +17,7 @@ export function BatchRejectRenameDialog({
   onRename,
   onClose,
 }: BatchRejectRenameDialogProps) {
-  const { uiLanguage } = useUiPreferences();
-  const tr = (key: string, values?: Record<string, string | number>) => {
-    let value = t(key, uiLanguage);
-    for (const [name, replacement] of Object.entries(values ?? {})) value = value.replaceAll(`{${name}}`, String(replacement));
-    return value;
-  };
+  const tr = useT();
 
   return (
     <div
@@ -42,7 +36,7 @@ export function BatchRejectRenameDialog({
             <p className="subtle">{tr("library.batchRejectRenameHelp", { count })}</p>
           </div>
           <button className="ghost-button" disabled={busy} onClick={onClose} type="button">
-            {uiLanguage === "zh" ? "取消" : "Cancel"}
+            {tr("common.cancel")}
           </button>
         </div>
         <div className="inline-actions">

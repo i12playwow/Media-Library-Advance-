@@ -16,6 +16,7 @@ interface UseMediaActionsProps {
   refreshPostersOnly: () => Promise<void>;
   setMovies?: Dispatch<SetStateAction<MovieRecord[]>>;
   setActressPhotos: Dispatch<SetStateAction<Record<string, string>>>;
+  setActressAliases?: Dispatch<SetStateAction<Record<string, string[]>>>;
   setAllMoviesPool: Dispatch<SetStateAction<MovieRecord[]>>;
   setStatusMessage: (msg: string) => void;
   setSubtitleScanRunning: Dispatch<SetStateAction<boolean>>;
@@ -33,6 +34,7 @@ export function useMediaActions({
   refreshPostersOnly,
   setMovies,
   setActressPhotos,
+  setActressAliases,
   setAllMoviesPool,
   setStatusMessage,
   setSubtitleScanRunning,
@@ -63,6 +65,12 @@ export function useMediaActions({
     try {
       const photos = await desktopApi.refreshActressPhotos();
       setActressPhotos(photos);
+      try {
+        const aliases = await desktopApi.getActressAliases();
+        setActressAliases?.(aliases);
+      } catch {
+        /* aliases are optional */
+      }
     } finally {
       setIsRefreshingActressPhotos(false);
     }

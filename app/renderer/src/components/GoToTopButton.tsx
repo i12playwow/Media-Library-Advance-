@@ -1,6 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { t } from "../../../shared/uiStrings";
-import { useUiPreferences } from "../hooks/useUiPreferences";
+import { useT } from "../hooks/useT";
 
 const SHOW_AFTER = 400;
 
@@ -10,7 +9,7 @@ const SHOW_AFTER = 400;
  * top of a freshly opened library is not covered by a stray button.
  */
 export function GoToTopButton() {
-  const { uiLanguage } = useUiPreferences();
+  const tr = useT();
   const rootRef = useRef<HTMLElement | null>(null);
   const [visible, setVisible] = useState(false);
 
@@ -29,7 +28,7 @@ export function GoToTopButton() {
   }, []);
 
   if (!visible) return null;
-  const label = t("dock.goToTop", uiLanguage);
+  const label = tr("dock.goToTop");
   const goTop = () => {
     const root = rootRef.current;
     if (!root) return;

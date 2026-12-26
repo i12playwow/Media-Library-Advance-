@@ -12,7 +12,7 @@ describe("import placement", () => {
     const onChange = vi.fn();
     render(<ScanOptionsDialog pendingScanMode="normal"
       organizationDraft={DEFAULT_ORGANIZATION_SETTINGS}
-      scanOptionsDraft={{ ...DEFAULT_SCAN_OPTIONS, moveRename: false,
+      scanOptionsDraft={{ ...DEFAULT_SCAN_OPTIONS, fileAction: "inplace" as const,
         autoConvertToMp4: true, autoResolveDuplicates: true }}
       scanSourceMode="folder" onChangeScanOption={onChange}
       onChangeScanSource={vi.fn()} onConfirm={vi.fn()} onClose={vi.fn()} />);
@@ -32,6 +32,6 @@ describe("import placement", () => {
     fireEvent.click(longPaths);
     expect(onChange).toHaveBeenCalledWith("resolveLongPath", false);
     fireEvent.click(screen.getByRole("radio", { name: /Move and rename/ }));
-    expect(onChange).toHaveBeenCalledWith("moveRename", true);
+    expect(onChange).toHaveBeenCalledWith("fileAction", "move-rename");
   });
 });

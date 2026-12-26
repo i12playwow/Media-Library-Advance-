@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import type { LibraryMode, MovieLabelField, MovieRecord } from "../../../shared/contracts";
 import { DEFAULT_MOVIE_LABEL_FIELDS, MOVIE_LABEL_FIELDS, buildMovieLabel } from "../../../shared/movieLabels";
 import { resolveMovieTitle } from "../../../shared/titleLanguage";
-import { t } from "../../../shared/uiStrings";
+import { useT } from "../hooks/useT";
 import { PosterVisual } from "./PosterVisual";
 import { ActressBadgeRow } from "./ActressBadgeRow";
 import { useUiPreferences } from "../hooks/useUiPreferences";
@@ -52,7 +52,8 @@ export function MovieDetailOverlay({
   const cardRef = useRef<HTMLElement | null>(null);
   const closeRef = useRef<HTMLButtonElement | null>(null);
   const movieId = movie?.id ?? null;
-  const { titleLanguage, uiLanguage } = useUiPreferences();
+  const { titleLanguage } = useUiPreferences();
+  const tr = useT();
   const [titleEnDraft, setTitleEnDraft] = useState("");
   const [titleZhDraft, setTitleZhDraft] = useState("");
   const [titlesStatus, setTitlesStatus] = useState("");
@@ -129,7 +130,7 @@ export function MovieDetailOverlay({
             <p className="eyebrow">{movie.videoId || "No movie code"}</p>
             <h3 id="movie-detail-title">{headline}</h3>
           </div>
-          <button aria-label={t("detail.closeFull", uiLanguage)} className="ghost-button" onClick={onClose} ref={closeRef} type="button">
+          <button aria-label={tr("detail.closeFull")} className="ghost-button" onClick={onClose} ref={closeRef} type="button">
             ✕ Close
           </button>
         </header>
@@ -141,7 +142,7 @@ export function MovieDetailOverlay({
               <span className={`mode-icon mode-icon-${movie.libraryMode}`} aria-hidden="true" />
               {movie.libraryMode === "gentle" ? "Gentle" : "Normal"}
             </span>
-            {movie.sourceMissing && <span className="movie-detail-warning">{t("detail.fileMissing", uiLanguage)}</span>}
+            {movie.sourceMissing && <span className="movie-detail-warning">{tr("detail.fileMissing")}</span>}
           </div>
 
           <div className="movie-detail-meta">
@@ -155,25 +156,25 @@ export function MovieDetailOverlay({
                 ))}
               </dl>
             ) : (
-              <p className="subtle">{t("detail.noFieldsEnabled", uiLanguage)}</p>
+              <p className="subtle">{tr("detail.noFieldsEnabled")}</p>
             )}
 
             <div className="movie-detail-titles">
-              <h4>{t("detail.titlesHeading", uiLanguage)}</h4>
+              <h4>{tr("detail.titlesHeading")}</h4>
               <label className="movie-detail-title-row">
-                <span>{t("detail.titleEn", uiLanguage)}</span>
+                <span>{tr("detail.titleEn")}</span>
                 <input
                   onChange={(event) => setTitleEnDraft(event.target.value)}
-                  placeholder={t("detail.titlePlaceholder", uiLanguage)}
+                  placeholder={tr("detail.titlePlaceholder")}
                   type="text"
                   value={titleEnDraft}
                 />
               </label>
               <label className="movie-detail-title-row">
-                <span>{t("detail.titleZh", uiLanguage)}</span>
+                <span>{tr("detail.titleZh")}</span>
                 <input
                   onChange={(event) => setTitleZhDraft(event.target.value)}
-                  placeholder={t("detail.titlePlaceholder", uiLanguage)}
+                  placeholder={tr("detail.titlePlaceholder")}
                   type="text"
                   value={titleZhDraft}
                 />
@@ -198,7 +199,7 @@ export function MovieDetailOverlay({
             </div>
 
             <div className="movie-detail-cast">
-              <h4>{t("detail.actresses", uiLanguage)}</h4>
+              <h4>{tr("detail.actresses")}</h4>
               {faces.length > 0 ? (
                 <>
                   <ActressBadgeRow faces={faces} max={faces.length} onOpenActress={onOpenActress} size="md" />
@@ -217,12 +218,12 @@ export function MovieDetailOverlay({
                   </div>
                 </>
               ) : (
-                <p className="subtle">{t("detail.noActressLinked", uiLanguage)}</p>
+                <p className="subtle">{tr("detail.noActressLinked")}</p>
               )}
             </div>
 
             <div className="movie-detail-subs">
-              <h4>{t("detail.subtitles", uiLanguage)}</h4>
+              <h4>{tr("detail.subtitles")}</h4>
               {movie.subtitles.length > 0 ? (
                 <ul>
                   {movie.subtitles.map((subtitle) => (
@@ -238,7 +239,7 @@ export function MovieDetailOverlay({
             </div>
 
             <div className="movie-detail-path">
-              <h4>{showPath ? t("detail.folder", uiLanguage) : t("detail.sourceFile", uiLanguage)}</h4>
+              <h4>{showPath ? tr("detail.folder") : tr("detail.sourceFile")}</h4>
               <code title={movie.sourcePath}>{showPath ? folderPath : movie.sourcePath}</code>
             </div>
           </div>
@@ -263,7 +264,7 @@ export function MovieDetailOverlay({
               className="ghost-button"
               disabled={isScanning || (movie.libraryMode === "normal" ? !gentleUnlocked : false)}
               onClick={() => onMoveToMode(movie.id, movie.libraryMode === "normal" ? "gentle" : "normal")}
-              title={t(movie.libraryMode === "normal" ? "detail.moveToGentleTitle" : "detail.moveToNormalTitle", uiLanguage)}
+              title={tr(movie.libraryMode === "normal" ? "detail.moveToGentleTitle" : "detail.moveToNormalTitle")}
               type="button"
             >
               Move to {movie.libraryMode === "normal" ? "Gentle" : "Normal"}…

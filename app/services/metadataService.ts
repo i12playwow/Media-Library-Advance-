@@ -1,5 +1,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import type { DatabaseClient } from "../database/database";
 import { probeVideoFile, runFfmpeg } from "./ffmpegService";
 import type {
@@ -11,6 +12,7 @@ import type {
 } from "../shared/contracts";
 import { expandVideoIdLookupCandidates, extractVideoId, extractVideoIdFromPath } from "../shared/videoId";
 import { isOrganizationSentinel } from "../shared/organizationTemplates";
+import { foldChineseVariants } from "../shared/chineseVariants";
 
 interface TmdbMovieResult {
   id: number;
@@ -171,7 +173,7 @@ async function extractLocalPoster(
   } else {
     try {
       await fs.access(posterPath);
-      return await readPosterAsDataUrl(posterPath);
+      return posterMediaUrl(posterPath);
     } catch {
       // Fall through and generate a new frame capture.
     }
@@ -211,7 +213,7 @@ async function extractLocalPoster(
       try {
         await runFfmpeg(args);
         const stat = await fs.stat(posterPath);
-        if (stat.size > 0) return await readPosterAsDataUrl(posterPath);
+        if (stat.size > 0) return posterMediaUrl(posterPath);
       } catch {
         // Try the next seek form.
       }
@@ -356,9 +358,13 @@ function buildLocalPosterPath(
   return path.join(directory, `${stem}.poster.jpg`);
 }
 
-async function readPosterAsDataUrl(posterPath: string): Promise<string> {
-  const buffer = await fs.readFile(posterPath);
-  return `data:image/jpeg;base64,${buffer.toString("base64")}`;
+// Local posters are served through the `mla-media:` protocol instead of being
+// inlined as base64 data URLs. A data URL ships every poster's full bytes
+// through the database AND every list IPC payload (several MB per page); the
+// media URL is a short string and the renderer loads the JPEG straight from
+// disk with lazy <img> loading. Same URL convention as player:getFileUrl.
+function posterMediaUrl(posterPath: string): string {
+  return pathToFileURL(posterPath).href.replace(/^file:/, "mla-media:");
 }
 
 function scoreCandidate(
@@ -582,6 +588,397 @@ export async function resolveOnlineMovieMetadata(
   return null;
 }
 
+export function parseJavDatabaseJapaneseNames(html: string): string[] {
+  const names = new Set<string>();
+  for (const match of html.matchAll(/<b>\s*JP:\s*<\/b>\s*([^<]+)/gi)) {
+    const value = decodeHtmlEntities(match[1])
+      .replace(/\s+[-–—]\s*$/, "")
+      .trim();
+    if (!value || !/[\u3040-\u30ff\u3400-\u9fff]/u.test(value)) continue;
+    names.add(value);
+  }
+  return Array.from(names);
+}
+
+function javDatabaseIdolSlug(name: string): string {
+  // Drop parenthetical aliases such as "Ai Hongo (Yume Nikaido)" before slugging.
+  const base = name.replace(/\([^)]*\)/g, "").trim() || name;
+  return base.toLowerCase().replace(/\s+/g, "-").replace(/[^a-z0-9-]/g, "");
+}
+
+async function fetchJavDatabaseIdolHtml(name: string): Promise<string | null> {
+  const slug = javDatabaseIdolSlug(name);
+  if (!slug || /^-+$/.test(slug)) return null;
+  try {
+    const response = await fetch(`https://www.javdatabase.com/idols/${slug}/`, posterRequestOptions({
+      headers: {
+        Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "User-Agent":
+          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36"
+      }
+    }));
+    // 404 is a permanent miss; other failures can be retried on the next run.
+    if (response.status === 404) return "";
+    if (!response.ok) return null;
+    return response.text();
+  } catch {
+    return null;
+  }
+}
+
+// The Idol Base publishes each performer's other names as schema.org
+// `alternateName` entries (Japanese, English and Chinese spellings) in the
+// page's JSON-LD block. Results, including misses, are cached in the database.
+const IDOL_BASE_ACTRESS_URL = "https://www.theidolbase.com/actress";
+const IDOL_BASE_HEADERS: HeadersInit = {
+  Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+  "User-Agent":
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36"
+};
+
+// Fold traditional/simplified Chinese spellings, case and spacing so names
+// from different sources compare equal (藍芽水月 ↔ 蓝芽水月).
+function actressAliasKey(value: string): string {
+  return foldChineseVariants(value.trim()).replace(/\s+/g, " ").toLowerCase();
+}
+
+// Latin spellings may swap given/family order ("Aki Sasaki" vs "Sasaki Aki").
+function isSameActressName(left: string, right: string): boolean {
+  if (actressAliasKey(left) === actressAliasKey(right)) return true;
+  const words = (value: string) =>
+    actressAliasKey(value).replace(/[^a-z0-9]+/g, " ").trim().split(" ").filter(Boolean).sort().join(" ");
+  const leftWords = words(left);
+  return Boolean(leftWords) && leftWords === words(right);
+}
+
+export function parseIdolBaseNames(html: string): string[] {
+  const match = html.match(/<script[^>]*application\/ld\+json[^>]*>([\s\S]*?)<\/script>/i);
+  if (!match) return [];
+  try {
+    const parsed = JSON.parse(match[1]) as unknown;
+    const nodes = Array.isArray(parsed) ? parsed : [parsed];
+    const person = nodes.find(
+      (node) => Boolean(node) && typeof node === "object" && (node as { "@type"?: unknown })["@type"] === "Person"
+    ) as { name?: unknown; alternateName?: unknown } | undefined;
+    if (!person) return [];
+    const raw = [person.name, ...(Array.isArray(person.alternateName) ? person.alternateName : [person.alternateName])];
+    const names: string[] = [];
+    const seen = new Set<string>();
+    for (const value of raw) {
+      if (typeof value !== "string") continue;
+      const name = decodeHtmlEntities(value).replace(/\s+/g, " ").trim();
+      const key = actressAliasKey(name);
+      if (!name || !key || seen.has(key)) continue;
+      seen.add(key);
+      names.push(name);
+    }
+    return names;
+  } catch {
+    return [];
+  }
+}
+
+function idolBaseSlugCandidates(name: string): string[] {
+  const base = name.replace(/\([^)]*\)/g, "").replace(/[._]/g, " ").trim();
+  const parts = base.split(/\s+/).filter(Boolean);
+  const norm = (value: string) =>
+    value.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]/g, "");
+  if (parts.length === 1) {
+    const single = norm(parts[0]);
+    return single ? [single] : [];
+  }
+  const family = norm(parts[parts.length - 1]);
+  const given = norm(parts.slice(0, -1).join(""));
+  return Array.from(new Set([`${family}-${given}`, `${given}-${family}`].filter((slug) => slug.length > 1)));
+}
+
+// Returns the names on the page; [] means the page was checked and has no
+// usable data; null means the lookup failed and can be retried next time.
+async function fetchIdolBaseNames(name: string): Promise<string[] | null> {
+  let failed = false;
+  for (const slug of idolBaseSlugCandidates(name)) {
+    try {
+      const response = await fetch(`${IDOL_BASE_ACTRESS_URL}/${slug}`, posterRequestOptions({ headers: IDOL_BASE_HEADERS }));
+      if (!response.ok) continue;
+      const html = await response.text();
+      const names = parseIdolBaseNames(html);
+      if (names.length === 0) continue;
+      if (!names.some((candidate) => isSameActressName(candidate, name))) continue;
+      return names;
+    } catch {
+      failed = true;
+    }
+  }
+  return failed ? null : [];
+}
+
+function indexActressAliases(groups: Record<string, string[]>): Map<string, string> {
+  const byKey = new Map<string, string>();
+  for (const [canonical, aliases] of Object.entries(groups)) {
+    const key = actressAliasKey(canonical);
+    if (!key) continue;
+    if (!byKey.has(key)) byKey.set(key, canonical);
+    for (const alias of aliases ?? []) {
+      const aliasKey = actressAliasKey(alias);
+      if (aliasKey && !byKey.has(aliasKey)) byKey.set(aliasKey, canonical);
+    }
+  }
+  return byKey;
+}
+
+// Merge one set of spellings for the same performer into the alias groups.
+// `preferredCanonical` is the display name used when no existing group matches.
+function mergeActressNames(
+  groups: Record<string, string[]>,
+  byKey: Map<string, string>,
+  preferredCanonical: string,
+  rawNames: string[]
+): Map<string, string> {
+  // Keep every exact spelling (for example both 藍芽水月 and 蓝芽水月) so the
+  // renderer's plain lowercase lookup matches the spellings stored in movies.
+  const spellingKey = (value: string) => value.trim().replace(/\s+/g, " ").normalize("NFKC").toLowerCase();
+  const names = new Map<string, string>();
+  for (const raw of [preferredCanonical, ...rawNames]) {
+    const name = raw.trim().replace(/\s+/g, " ");
+    if (name && spellingKey(name) && !names.has(spellingKey(name))) names.set(spellingKey(name), name);
+  }
+  if (names.size === 0) return byKey;
+
+  const touched = new Set<string>();
+  for (const name of names.values()) {
+    const existing = byKey.get(actressAliasKey(name));
+    if (existing && existing in groups) touched.add(existing);
+  }
+  let canonical: string;
+  if (preferredCanonical in groups) {
+    canonical = preferredCanonical;
+  } else if (touched.size > 0) {
+    canonical = [...touched].sort((a, b) => (groups[b]?.length ?? 0) - (groups[a]?.length ?? 0) || a.localeCompare(b))[0];
+  } else {
+    canonical = preferredCanonical;
+  }
+  const canonicalKey = actressAliasKey(canonical);
+  const canonicalSpelling = spellingKey(canonical);
+
+  const aliases = new Map<string, string>();
+  const addAlias = (name: string) => {
+    const spelling = spellingKey(name);
+    if (!spelling || spelling === canonicalSpelling || aliases.has(spelling)) return;
+    if (actressAliasKey(name) === canonicalKey) return;
+    aliases.set(spelling, name.trim().replace(/\s+/g, " "));
+  };
+  for (const group of touched) {
+    for (const alias of groups[group] ?? []) addAlias(alias);
+    if (group !== canonical) {
+      addAlias(group);
+      delete groups[group];
+    }
+  }
+  for (const name of names.values()) addAlias(name);
+  groups[canonical] = [...aliases.values()];
+  return indexActressAliases(groups);
+}
+
+// Read the other spellings of each performer so the directory merges them
+// into one profile. JavDatabase gives the Japanese spelling (its "JP:" line),
+// The Idol Base adds Chinese and alternate spellings, and a strict movie-code
+// check catches former stage names (for example 愛花あゆみ → Mei Itsukaichi)
+// that neither site lists. The result is stored in `actress_name_aliases`.
+export async function enrichActressAliases(
+  database: DatabaseClient,
+  actresses: string[]
+): Promise<void> {
+  const groups: Record<string, string[]> = {};
+  for (const [canonical, aliases] of Object.entries(database.getActressAliases())) {
+    groups[canonical] = [...aliases];
+  }
+  let byKey = indexActressAliases(groups);
+
+  const cleaned: string[] = [];
+  const seenInput = new Set<string>();
+  const libraryByKey = new Map<string, string[]>();
+  for (const raw of actresses) {
+    const name = raw.trim().replace(/\s+/g, " ");
+    const key = actressAliasKey(name);
+    if (!name || !key || seenInput.has(key)) continue;
+    seenInput.add(key);
+    cleaned.push(name);
+    const list = libraryByKey.get(key);
+    if (list) list.push(name);
+    else libraryByKey.set(key, [name]);
+  }
+  const cjk = /[\u3040-\u30ff\u3400-\u9fff\uff00-\uffef]/;
+  const latin = /[a-z]/i;
+  const latinNames = cleaned.filter((name) => latin.test(name) && !cjk.test(name)).sort((a, b) => a.localeCompare(b));
+  // Add the exact library spellings so the renderer can match them without
+  // doing its own traditional/simplified folding.
+  const withLibrarySpellings = (names: string[]): string[] =>
+    names.flatMap((name) => [name, ...(libraryByKey.get(actressAliasKey(name)) ?? [])]);
+
+  let dirty = false;
+  const save = () => {
+    if (!dirty) return;
+    database.setActressAliases(groups);
+    dirty = false;
+  };
+
+  // 1. The Idol Base: Japanese, English and Chinese spellings per performer.
+  const idolBaseCache = { ...database.getActressIdolBaseNames() };
+  let cacheDirty = false;
+  let cursor = 0;
+  let completed = 0;
+  const idolBaseWorker = async () => {
+    while (cursor < latinNames.length) {
+      const name = latinNames[cursor++];
+      if (!(name in idolBaseCache)) {
+        const found = await fetchIdolBaseNames(name);
+        if (found !== null) {
+          idolBaseCache[name] = found;
+          cacheDirty = true;
+        }
+      }
+      completed += 1;
+      if (completed % 25 === 0) {
+        save();
+        if (cacheDirty) {
+          database.setActressIdolBaseNames(idolBaseCache);
+          cacheDirty = false;
+        }
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(5, Math.max(1, latinNames.length)) }, () => idolBaseWorker()));
+
+  // A few pages carry another performer's name in their alias list. Do not use
+  // a spelling that appears on unrelated pages as a link between profiles;
+  // only pages that list each other's main name are treated as the same person.
+  interface IdolBasePage {
+    name: string;
+    names: string[];
+    keys: Set<string>;
+  }
+  const idolPages: IdolBasePage[] = [];
+  for (const name of latinNames) {
+    const names = idolBaseCache[name];
+    if (!names || names.length === 0) continue;
+    idolPages.push({ name, names, keys: new Set(names.map(actressAliasKey)) });
+  }
+  const pageOwners = new Map<string, Set<string>>();
+  const pageByMain = new Map<string, IdolBasePage>();
+  for (const page of idolPages) {
+    const main = actressAliasKey(page.names[0]);
+    if (!pageByMain.has(main)) pageByMain.set(main, page);
+    for (const key of page.keys) {
+      let owners = pageOwners.get(key);
+      if (!owners) {
+        owners = new Set<string>();
+        pageOwners.set(key, owners);
+      }
+      owners.add(main);
+    }
+  }
+  const sameIdolPerson = (left: IdolBasePage, right: IdolBasePage): boolean =>
+    left.keys.has(actressAliasKey(right.names[0])) && right.keys.has(actressAliasKey(left.names[0]));
+  for (const page of idolPages) {
+    if (page.names.length < 2) continue;
+    const main = actressAliasKey(page.names[0]);
+    const usable = page.names.filter((candidate) => {
+      const owners = pageOwners.get(actressAliasKey(candidate));
+      if (!owners || owners.size <= 1) return true;
+      for (const otherMain of owners) {
+        if (otherMain === main) continue;
+        const other = pageByMain.get(otherMain);
+        if (!other || !sameIdolPerson(page, other)) return false;
+      }
+      return true;
+    });
+    if (usable.length < 2) continue;
+    byKey = mergeActressNames(groups, byKey, page.name, withLibrarySpellings(usable));
+    dirty = true;
+  }
+
+  // 2. JavDatabase: Japanese spelling for Latin names that still have no group.
+  const javDatabaseCandidates = latinNames.filter((name) => !byKey.has(actressAliasKey(name)));
+  cursor = 0;
+  completed = 0;
+  const javDatabaseWorker = async () => {
+    while (cursor < javDatabaseCandidates.length) {
+      const name = javDatabaseCandidates[cursor++];
+      const html = await fetchJavDatabaseIdolHtml(name);
+      if (html !== null) {
+        const names = parseJavDatabaseJapaneseNames(html);
+        if (names.length > 0) {
+          byKey = mergeActressNames(groups, byKey, name, withLibrarySpellings(names));
+        } else if (!(name in groups)) {
+          groups[name] = [];
+        }
+        dirty = true;
+      }
+      completed += 1;
+      if (completed % 25 === 0) save();
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(4, Math.max(1, javDatabaseCandidates.length)) }, () => javDatabaseWorker()));
+
+  // 3. Former stage names (for example 愛花あゆみ → Mei Itsukaichi) that the
+  // name sites do not list. The same release code appears with the old and the
+  // new name; require a clear match (2+ shared codes, at least half of the
+  // name's movies, and at least double the next candidate) against a profile.
+  const movies = database.listMovies({ includeGentle: true, includeMissing: true, query: "", limit: Number.MAX_SAFE_INTEGER });
+  const codesByKey = new Map<string, Set<string>>();
+  for (const movie of movies) {
+    if (movie.libraryMode !== "normal") continue;
+    const code = (movie.videoId ?? "").trim().toUpperCase();
+    if (!code) continue;
+    for (const raw of movie.actresses) {
+      const key = actressAliasKey(raw);
+      if (!key) continue;
+      let codes = codesByKey.get(key);
+      if (!codes) {
+        codes = new Set<string>();
+        codesByKey.set(key, codes);
+      }
+      codes.add(code);
+    }
+  }
+  // Compare against the profile's own canonical spellings only; adding every
+  // alias would make ensemble casts look like a tie with other actresses.
+  const profileCodes = new Map<string, Set<string>>();
+  for (const canonical of Object.keys(groups)) {
+    if (!latin.test(canonical) || cjk.test(canonical)) continue;
+    const codes = codesByKey.get(actressAliasKey(canonical));
+    if (codes && codes.size > 0) profileCodes.set(canonical, codes);
+  }
+  for (const name of cleaned) {
+    if (!cjk.test(name)) continue;
+    const key = actressAliasKey(name);
+    const existing = byKey.get(key);
+    // A name that already sits in a profile with its own movie codes is not
+    // relinked; an alias-only shell (for example an old romanized duplicate)
+    // is merged into the matched profile below.
+    if (existing && profileCodes.has(existing)) continue;
+    const codes = codesByKey.get(key);
+    if (!codes || codes.size < 2) continue;
+    const matches: Array<{ canonical: string; shared: number; fraction: number }> = [];
+    for (const [canonical, personCodes] of profileCodes) {
+      let shared = 0;
+      for (const code of codes) if (personCodes.has(code)) shared += 1;
+      if (shared > 0) matches.push({ canonical, shared, fraction: shared / codes.size });
+    }
+    matches.sort((a, b) => b.shared - a.shared || b.fraction - a.fraction);
+    const best = matches[0];
+    const second = matches[1];
+    if (best && best.shared >= 2 && best.fraction >= 0.5 && (!second || best.shared >= 2 * second.shared)) {
+      const extra = existing && existing !== best.canonical ? [existing, ...(groups[existing] ?? [])] : [];
+      byKey = mergeActressNames(groups, byKey, best.canonical, withLibrarySpellings([name, ...extra]));
+      dirty = true;
+    }
+  }
+
+  save();
+  if (cacheDirty) database.setActressIdolBaseNames(idolBaseCache);
+}
+
 export async function enrichActressPhotos(
   database: DatabaseClient,
   actresses: string[]
@@ -739,18 +1136,9 @@ async function fetchActressPhotoFromImdb(name: string): Promise<string | null> {
 }
 
 async function fetchActressPhotoFromJavDatabase(name: string): Promise<string | null> {
-  const slug = name.toLowerCase().replace(/\s+/g, "-").replace(/[^a-z0-9-]/g, "");
-  const response = await fetch(`https://www.javdatabase.com/idols/${slug}/`, posterRequestOptions({
-    headers: {
-      Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-      "User-Agent":
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36"
-    }
-  }));
+  const html = await fetchJavDatabaseIdolHtml(name);
+  if (!html) return null;
 
-  if (!response.ok) return null;
-
-  const html = await response.text();
   // Try og:image first (usually a headshot for idol pages)
   const ogMatch = html.match(/property="og:image"\s+content="([^"]+)"/i);
   if (ogMatch?.[1]) return ogMatch[1];

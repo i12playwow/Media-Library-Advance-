@@ -55,7 +55,7 @@ async function main() {
 
     const scanOptions = {
       ...DEFAULT_SCAN_OPTIONS,
-      moveRename: false,
+      fileAction: 'inplace',
       autoResolveDuplicates: false
     };
 

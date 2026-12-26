@@ -1,6 +1,8 @@
 
 import crypto from "node:crypto";
 import { existsSync } from "node:fs";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
 import Database from "better-sqlite3";
 import type {
   PosterSource,
@@ -183,9 +185,12 @@ function movieOrderBy(sortMode?: SortMode): string {
     case "newest":
       return "year DESC, title ASC";
     case "random":
-      // JavBoss-style shuffle. Applied by SQLite before LIMIT/OFFSET so every
-      // page is drawn from the whole library, not just the first page.
-      return "RANDOM()";
+      // JavBoss-style shuffle, but seeded: `mla_shuffle` (registered in the
+      // constructor) hashes the movie id with the caller's seed, so every
+      // page of one shuffle session is a stable slice of the whole library
+      // instead of a fresh re-roll that repeats rows across pages. The seed
+      // parameter is bound by listMovies when this branch is selected.
+      return "mla_shuffle(id, ?)";
     default:
       return "updated_at DESC, title ASC";
   }
@@ -291,6 +296,50 @@ export class DatabaseClient {
     return rows.map((row) => row.photo_url);
   }
 
+  getActressAliases(): Record<string, string[]> {
+    const raw = this.getSetting("actress_name_aliases");
+    if (!raw) return {};
+    try {
+      const parsed = JSON.parse(raw) as unknown;
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+      const result: Record<string, string[]> = {};
+      for (const [name, aliases] of Object.entries(parsed as Record<string, unknown>)) {
+        if (typeof name !== "string" || !name.trim() || !Array.isArray(aliases)) continue;
+        const cleaned = aliases.filter((alias): alias is string => typeof alias === "string" && Boolean(alias.trim()));
+        result[name] = cleaned;
+      }
+      return result;
+    } catch {
+      return {};
+    }
+  }
+
+  setActressAliases(aliases: Record<string, string[]>): void {
+    this.setSetting("actress_name_aliases", JSON.stringify(aliases));
+  }
+
+  /** Cache of The Idol Base lookups: actress name → names on the page ([] = miss). */
+  getActressIdolBaseNames(): Record<string, string[]> {
+    const raw = this.getSetting("actress_idolbase_names");
+    if (!raw) return {};
+    try {
+      const parsed = JSON.parse(raw) as unknown;
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+      const result: Record<string, string[]> = {};
+      for (const [name, names] of Object.entries(parsed as Record<string, unknown>)) {
+        if (typeof name !== "string" || !name.trim() || !Array.isArray(names)) continue;
+        result[name] = names.filter((value): value is string => typeof value === "string" && Boolean(value.trim()));
+      }
+      return result;
+    } catch {
+      return {};
+    }
+  }
+
+  setActressIdolBaseNames(cache: Record<string, string[]>): void {
+    this.setSetting("actress_idolbase_names", JSON.stringify(cache));
+  }
+
   getActressRegions(): Record<string, string> {
     const rows = this.db
       .prepare("SELECT name, region FROM actress_profiles ORDER BY name ASC")
@@ -363,6 +412,19 @@ export class DatabaseClient {
     this.db.pragma("cache_size = -65536");     // 64 MB page cache
     this.db.pragma("temp_store = MEMORY");     // temp tables stay in RAM
     this.db.pragma("mmap_size = 268435456");   // 256 MB memory-mapped I/O
+    // Deterministic shuffle key for the "random" sort mode. RANDOM() re-rolls
+    // on every query, so page 2 of a shuffled library could repeat page 1's
+    // rows (and silently drop others). This scalar function hashes the movie
+    // id mixed with a per-session seed, giving a stable order for the whole
+    // paging session that still changes when the user re-shuffles.
+    this.db.function("mla_shuffle", (id: string, seed: number): number => {
+      let hash = 0x811c9dc5 ^ Math.imul(seed | 0, 0x9e3779b1);
+      for (let i = 0; i < id.length; i++) {
+        hash ^= id.charCodeAt(i);
+        hash = Math.imul(hash, 0x01000193);
+      }
+      return hash >>> 0;
+    });
     this.migrate();
   }
 
@@ -387,13 +449,15 @@ export class DatabaseClient {
 
   listMovies(options?: {
     includeGentle?: boolean;
+    includeMissing?: boolean;
     mode?: LibraryMode;
     query?: string;
     limit?: number;
     offset?: number;
     sortMode?: SortMode;
+    shuffleSeed?: number;
   }): MovieRecord[] {
-    const clauses: string[] = ["source_missing = 0"];
+    const clauses: string[] = options?.includeMissing ? [] : ["source_missing = 0"];
     const params: (string | number)[] = [];
     const includeGentle = options?.includeGentle ?? false;
     const query = options?.query?.trim() ?? "";
@@ -408,14 +472,21 @@ export class DatabaseClient {
       this.applySearchClause(clauses, params, query);
     }
 
+    // Random sort binds its seed in ORDER BY, which is textually after the
+    // WHERE clause — so the seed param must come after the search params.
+    if (options?.sortMode === "random") {
+      params.push(Math.floor(options.shuffleSeed ?? 0));
+    }
+
     const limit = Math.max(0, options?.limit ?? 200);
     const offset = Math.max(0, options?.offset ?? 0);
     const sql = [
       "SELECT * FROM movies",
-      `WHERE ${clauses.join(" AND ")}`,
+      clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : "",
       `ORDER BY ${movieOrderBy(options?.sortMode)}`,
       "LIMIT ? OFFSET ?"
     ]
+      .filter(Boolean)
       .join(" ");
 
     const movieRows = this.db.prepare(sql).all(...params, limit, offset) as MovieRow[];
@@ -519,6 +590,15 @@ export class DatabaseClient {
 
     const subtitles = this.getSubtitles(id);
     return this.hydrateMovie(row, subtitles);
+  }
+
+  /** Stored title without the source-file check of getMovie(), so queued jobs
+   *  still show a title while their drive or file is offline. */
+  getMovieTitle(id: string): string | null {
+    const row = this.db
+      .prepare("SELECT title FROM movies WHERE id = ?")
+      .get(id) as { title: string | null } | undefined;
+    return row?.title ?? null;
   }
 
   findMovieIdBySourcePath(sourcePath: string): string | null {
@@ -727,6 +807,56 @@ export class DatabaseClient {
   /** One-shot flag reconciliation (used at startup); returns nothing. */
   reconcileMissingFlagNow(): void {
     this.sweepMissingMovies();
+  }
+
+  /**
+   * One-time migration: replace inline base64 `data:` poster payloads with
+   * `mla-media:` URLs pointing at the sidecar `<stem>.poster.jpg` next to the
+   * video. The JPEG files already exist on disk (that is where the data URL
+   * was captured from), so no pixels are recomputed — the DB just stops
+   * carrying megabytes of base64 per movie and list IPC payloads shrink from
+   * several MB to kilobytes. Rows whose poster file has vanished are reset to
+   * "none" so the next metadata refresh regenerates them.
+   */
+  private migrateInlinePosters(): void {
+    if (this.getSetting("poster_inline_migration_v1")) {
+      return;
+    }
+    const rows = this.db
+      .prepare(
+        `SELECT id, source_path, folder_path, poster_url, poster_source
+         FROM movies WHERE poster_url LIKE 'data:%'`
+      )
+      .all() as Array<{
+      id: string;
+      source_path: string;
+      folder_path: string | null;
+      poster_url: string;
+      poster_source: string;
+    }>;
+    if (rows.length > 0) {
+      const update = this.db.prepare(
+        "UPDATE movies SET poster_url = ?, poster_source = ? WHERE id = ?"
+      );
+      const migrate = this.db.transaction(() => {
+        for (const row of rows) {
+          let nextUrl: string | null = null;
+          let nextSource = "none";
+          if (row.poster_source === "local" && row.source_path) {
+            const directory = row.folder_path || path.dirname(row.source_path);
+            const stem = path.basename(row.source_path, path.extname(row.source_path));
+            const posterPath = path.join(directory, `${stem}.poster.jpg`);
+            if (existsSync(posterPath)) {
+              nextUrl = pathToFileURL(posterPath).href.replace(/^file:/, "mla-media:");
+              nextSource = "local";
+            }
+          }
+          update.run(nextUrl, nextSource, row.id);
+        }
+      });
+      migrate();
+    }
+    this.setSetting("poster_inline_migration_v1", new Date().toISOString());
   }
 
   /** Start the periodic background sweep that keeps source_missing current.
@@ -1075,7 +1205,7 @@ export class DatabaseClient {
       FROM media_processing_jobs
       ORDER BY CASE status WHEN 'running' THEN 0 WHEN 'queued' THEN 1 ELSE 2 END, created_at ASC
       LIMIT ?
-    `).all(Math.max(1, Math.min(limit, 500))) as Array<{
+    `).all(Math.max(1, Math.min(limit, 5000))) as Array<{
       id: string; movie_id: string; kind: string; status: string; progress: number;
       message: string; error: string | null; created_at: string; updated_at: string;
     }>;
@@ -1423,7 +1553,11 @@ export class DatabaseClient {
     let strippedPosters = 0;
     const movies = rows.map((row) => {
       const posterUrl = typeof row.poster_url === "string" ? row.poster_url : null;
-      if (posterUrl && posterUrl.startsWith("data:")) {
+      // Both payload forms are machine-specific: `data:` carries the bytes,
+      // `mla-media:` points at a file on this machine's disk. A restored
+      // snapshot can't use either, so drop both and let the next metadata
+      // refresh regenerate the poster.
+      if (posterUrl && (posterUrl.startsWith("data:") || posterUrl.startsWith("mla-media:"))) {
         strippedPosters += 1;
         // Keep the row shape stable across versions: null the payload, and
         // reset the source so a later refresh treats the poster as missing.
@@ -1753,6 +1887,7 @@ export class DatabaseClient {
     // reconcile the flag against the real filesystem so search never shows
     // stale results before the first background sweep fires.
     this.reconcileMissingFlagNow();
+    this.migrateInlinePosters();
     this.setupFtsSearch();
 
     this.db.exec(`

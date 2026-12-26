@@ -583,3 +583,128 @@ describe("keyless actress photos", () => {
     expect(fetchMock.mock.calls.length).toBe(callsAfterFirst);
   });
 });
+
+describe("actress name aliases", () => {
+  interface AliasMovie {
+    videoId: string;
+    libraryMode: "normal" | "gentle";
+    actresses: string[];
+  }
+
+  function makeAliasDatabase(options: {
+    aliases?: Record<string, string[]>;
+    cache?: Record<string, string[]>;
+    movies?: AliasMovie[];
+  } = {}) {
+    let aliases = { ...(options.aliases ?? {}) };
+    let cache = { ...(options.cache ?? {}) };
+    return {
+      getActressAliases: () => aliases,
+      setActressAliases: (next: Record<string, string[]>) => { aliases = next; },
+      getActressIdolBaseNames: () => cache,
+      setActressIdolBaseNames: (next: Record<string, string[]>) => { cache = next; },
+      listMovies: () => (options.movies ?? []).map((movie, index) => ({
+        id: String(index),
+        title: "",
+        videoId: movie.videoId,
+        libraryMode: movie.libraryMode,
+        actresses: movie.actresses
+      })),
+      snapshot: () => ({ aliases, cache })
+    };
+  }
+
+  function asClient(db: object): Parameters<typeof metadataService.enrichActressAliases>[0] {
+    return db as unknown as Parameters<typeof metadataService.enrichActressAliases>[0];
+  }
+
+  function idolBasePage(name: string, alternateNames: string[]): TestResponse {
+    return httpResponse(
+      200,
+      `<html><script type="application/ld+json">${JSON.stringify({
+        "@context": "https://schema.org",
+        "@type": "Person",
+        name,
+        alternateName: alternateNames
+      })}</script></html>`
+    );
+  }
+
+  it("merges the Chinese spelling from The Idol Base into the English profile", async () => {
+    const db = makeAliasDatabase();
+    fetchMock.mockImplementation(async (input) => {
+      const url = String(input);
+      if (url === "https://www.theidolbase.com/actress/sasaki-aki") {
+        return idolBasePage("佐々木あき", ["Sasaki Aki", "佐佐木明希"]);
+      }
+      if (url.includes("theidolbase.com") || url.includes("javdatabase.com")) return httpResponse(404, "");
+      throw new Error(`unexpected fetch ${url}`);
+    });
+
+    await metadataService.enrichActressAliases(asClient(db), ["Aki Sasaki", "佐佐木明希"]);
+
+    const { aliases, cache } = db.snapshot();
+    expect(aliases["Aki Sasaki"]).toContain("佐佐木明希");
+    expect(aliases["Aki Sasaki"]).toContain("佐々木あき");
+    expect(cache["Aki Sasaki"]).toEqual(["佐々木あき", "Sasaki Aki", "佐佐木明希"]);
+  });
+
+  it("keeps the library's traditional spelling when the site lists the simplified one", async () => {
+    const db = makeAliasDatabase();
+    fetchMock.mockImplementation(async (input) => {
+      const url = String(input);
+      if (url === "https://www.theidolbase.com/actress/aiga-mizuki") {
+        return idolBasePage("藍芽みずき", ["Aiga Mizuki", "蓝芽水月"]);
+      }
+      if (url.includes("theidolbase.com") || url.includes("javdatabase.com")) return httpResponse(404, "");
+      throw new Error(`unexpected fetch ${url}`);
+    });
+
+    await metadataService.enrichActressAliases(asClient(db), ["Mizuki Aiga", "藍芽水月"]);
+
+    expect(db.snapshot().aliases["Mizuki Aiga"]).toContain("藍芽水月");
+  });
+
+  it("does not link two profiles through an alias listed on unrelated pages", async () => {
+    const db = makeAliasDatabase();
+    fetchMock.mockImplementation(async (input) => {
+      const url = String(input);
+      if (url === "https://www.theidolbase.com/actress/maki-kyoko") {
+        return idolBasePage("真木今日子", ["Maki Kyoko", "愛川恭子"]);
+      }
+      if (url === "https://www.theidolbase.com/actress/ishihara-nozomi") {
+        return idolBasePage("石原希望", ["Ishihara Nozomi", "愛川恭子"]);
+      }
+      if (url.includes("theidolbase.com") || url.includes("javdatabase.com")) return httpResponse(404, "");
+      throw new Error(`unexpected fetch ${url}`);
+    });
+
+    await metadataService.enrichActressAliases(asClient(db), ["Kyoko Maki", "Nozomi Ishihara", "石原希望"]);
+
+    const { aliases } = db.snapshot();
+    expect(aliases["Nozomi Ishihara"]).toContain("石原希望");
+    expect(aliases["Nozomi Ishihara"]).not.toContain("愛川恭子");
+    expect(aliases["Kyoko Maki"]).not.toContain("石原希望");
+    expect(Object.keys(aliases)).not.toContain("石原希望");
+  });
+
+  it("links a former stage name by shared movie codes when the name sites miss it", async () => {
+    const db = makeAliasDatabase({
+      aliases: { "Ayumi Aika": ["愛花あゆみ"] },
+      movies: [
+        { videoId: "DSOD-080", libraryMode: "normal", actresses: ["Mei Itsukaichi"] },
+        { videoId: "DSOD-080", libraryMode: "normal", actresses: ["愛花あゆみ", "大島丈"] },
+        { videoId: "EBWH-004", libraryMode: "normal", actresses: ["Mei Itsukaichi"] },
+        { videoId: "EBWH-004", libraryMode: "normal", actresses: ["愛花あゆみ"] }
+      ]
+    });
+    fetchMock.mockImplementation(async () => httpResponse(404, ""));
+
+    await metadataService.enrichActressAliases(asClient(db), ["Mei Itsukaichi", "愛花あゆみ"]);
+
+    const { aliases } = db.snapshot();
+    expect(aliases["Mei Itsukaichi"]).toContain("愛花あゆみ");
+    expect(aliases["Mei Itsukaichi"]).toContain("Ayumi Aika");
+    expect(aliases["Ayumi Aika"]).toBeUndefined();
+  });
+});

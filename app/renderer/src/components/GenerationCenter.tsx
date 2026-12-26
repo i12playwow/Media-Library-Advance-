@@ -142,6 +142,7 @@ export function GenerationCenter({
   const [gpu, setGpu] = useState<boolean>(() => {
     try { return localStorage.getItem(GPU_KEY) === "1"; } catch { return false; }
   });
+  const [queueVisibleLimit, setQueueVisibleLimit] = useState(100);
 
   useEffect(() => { writeStored(LANGUAGE_KEY, language); }, [language]);
   useEffect(() => { writeStored(MODEL_KEY, model); }, [model]);
@@ -409,6 +410,15 @@ export function GenerationCenter({
     }
   }
 
+  async function togglePaused(): Promise<void> {
+    if (!desktopApi?.processingSetPaused) return;
+    try {
+      await desktopApi.processingSetPaused(!processingQueue.paused);
+    } catch (error) {
+      setActionMessage({ tone: "error", text: error instanceof Error ? error.message : tr("generation.queueActionFailed") });
+    }
+  }
+
   // ── Derived UI state ──────────────────────────────────────────────────────
   const modelReady = availability?.available === true;
   const needsFolder = outputMode === "custom-directory" && outputDirectory.trim().length === 0;
@@ -465,7 +475,7 @@ export function GenerationCenter({
               <label className="gen-field">
                 <span>{tr("generation.writeSrt")}</span>
                 <select value={outputMode} onChange={(event) => setOutputMode(event.target.value as SubtitleGenerationOutputMode)}>
-                  {OUTPUT_MODES.map((entry) => <option key={entry.value} value={entry.value}>{entry.key === "output.srt" ? tr("output.srt") : tr(entry.key)}</option>)}
+                  {OUTPUT_MODES.map((entry) => <option key={entry.value} value={entry.value}>{entry.value === "output-srt" ? "output.srt" : tr(entry.key)}</option>)}
                 </select>
               </label>
               {outputMode !== "output-srt" && (
@@ -659,8 +669,19 @@ export function GenerationCenter({
           <section className="panel gen-card">
             <div className="gen-card-head">
               <div><p className="eyebrow">{tr("generation.liveQueue")}</p><h3>{activeJobs.length ? tr("generation.waiting", { count: activeJobs.length }) : tr("generation.idle")}</h3></div>
-              <span className={`gen-pill ${processingQueue.running ? "ok" : "muted"}`}>{processingQueue.running ? tr("generation.working") : tr("generation.paused")}</span>
+              <span className={`gen-pill ${processingQueue.running ? "ok" : processingQueue.paused ? "muted" : "ok"}`}>{processingQueue.running ? tr("generation.working") : processingQueue.paused ? tr("generation.paused") : tr("generation.idle")}</span>
             </div>
+
+            {processingQueue.paused && activeJobs.length > 0 && (
+              <div className="gen-paused-banner">
+                <p className="gen-hint">{tr("generation.pausedHint")}</p>
+                <button className="primary-button" type="button" onClick={() => void togglePaused()}>{tr("generation.resume")}</button>
+              </div>
+            )}
+
+            {!processingQueue.paused && !processingQueue.running && activeJobs.length > 0 && (
+              <button className="ghost-button gen-pause-btn" type="button" onClick={() => void togglePaused()}>{tr("generation.pauseQueue")}</button>
+            )}
 
             {runningJob && (
               <div className="gen-running">
@@ -678,7 +699,7 @@ export function GenerationCenter({
               {activeJobs.length === 0 && !runningJob && (
                 <li className="gen-empty">{tr("generation.nothingQueued")}</li>
               )}
-              {activeJobs.map((job) => (
+              {activeJobs.slice(0, queueVisibleLimit).map((job) => (
                 <li className="gen-job" key={job.id}>
                   <div>
                     <strong title={job.movieTitle}>{job.movieTitle}</strong>
@@ -691,6 +712,14 @@ export function GenerationCenter({
                 </li>
               ))}
             </ul>
+            {activeJobs.length > queueVisibleLimit && (
+              <div className="inline-actions">
+                <span className="gen-hint">{tr("generation.showingJobs", { shown: queueVisibleLimit, total: activeJobs.length })}</span>
+                <button className="ghost-button" type="button" onClick={() => setQueueVisibleLimit((limit) => limit + 100)}>
+                  {tr("generation.showMoreJobs", { count: Math.min(100, activeJobs.length - queueVisibleLimit) })}
+                </button>
+              </div>
+            )}
           </section>
 
           <section className="panel gen-card">

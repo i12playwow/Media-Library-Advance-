@@ -17,7 +17,7 @@ describe("in-place duplicate protection", () => {
         pickScanFolder: vi.fn().mockResolvedValue(summary),
         resolveDuplicate: vi.fn().mockResolvedValue({ deleted: 0, blocked: 0, failed: [] }), getAppState: vi.fn().mockResolvedValue(state) };
       const props = { desktopApi: api, appState: state, isScanning: false,
-        scanOptionsDraft: { ...DEFAULT_SCAN_OPTIONS, moveRename: false, autoResolveDuplicates: cleanup },
+        scanOptionsDraft: { ...DEFAULT_SCAN_OPTIONS, fileAction: "inplace" as const, autoResolveDuplicates: cleanup },
         deferredSearch: "", refreshMovies: vi.fn().mockResolvedValue(undefined),
         initFromAppState: vi.fn(), setScanOptionsDraft: vi.fn(), setAppState: vi.fn(),
         setStatusMessage: vi.fn(), setLastScanSummary: vi.fn(), setDuplicateGroups: vi.fn(),

@@ -1,7 +1,6 @@
 import { useState } from "react";
 import type { MovieRecord, TrimMovieResult } from "../../../shared/contracts";
-import { t } from "../../../shared/uiStrings";
-import { useUiPreferences } from "../hooks/useUiPreferences";
+import { useT } from "../hooks/useT";
 
 interface TrimMovieDialogProps {
   movie: MovieRecord;
@@ -15,12 +14,7 @@ function formatBytes(bytes: number): string {
 }
 
 export function TrimMovieDialog({ movie, onClose, onTrim }: TrimMovieDialogProps) {
-  const { uiLanguage } = useUiPreferences();
-  const tr = (key: string, values?: Record<string, string | number>) => {
-    let value = t(key, uiLanguage);
-    for (const [name, replacement] of Object.entries(values ?? {})) value = value.replaceAll(`{${name}}`, String(replacement));
-    return value;
-  };
+    const tr = useT();
   const [start, setStart] = useState("0");
   const [end, setEnd] = useState("");
   const [quality, setQuality] = useState("23");

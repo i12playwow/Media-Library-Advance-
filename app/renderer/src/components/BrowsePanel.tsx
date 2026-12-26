@@ -1,8 +1,7 @@
 import React from "react";
 import { PageSlot } from "./PageSlot";
 import { GoToTopButton } from "./GoToTopButton";
-import { t } from "../../../shared/uiStrings";
-import { useUiPreferences } from "../hooks/useUiPreferences";
+import { useT } from "../hooks/useT";
 
 export type BrowseView = "library" | "actresses";
 
@@ -25,8 +24,7 @@ function BrowseTabs({
   libraryCount,
   actressCount,
 }: Pick<BrowsePanelProps, "view" | "onViewChange" | "libraryCount" | "actressCount">) {
-  const { uiLanguage } = useUiPreferences();
-  const tr = (key: string) => t(key, uiLanguage);
+  const tr = useT();
   return (
     <div className="browse-tabs" role="tablist" aria-label={tr("browse.view")}>
       <button

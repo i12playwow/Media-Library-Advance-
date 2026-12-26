@@ -838,6 +838,6 @@ describe("ScanOptionsDialog move/rename toggle", () => {
     expect(organized).toBeChecked();
 
     fireEvent.click(screen.getByRole("radio", { name: /import in place/i }));
-    expect(onChangeScanOption).toHaveBeenCalledWith("moveRename", false);
+    expect(onChangeScanOption).toHaveBeenCalledWith("fileAction", "inplace");
   });
 })

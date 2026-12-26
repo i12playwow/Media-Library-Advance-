@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { BackupManifestResult, BackupProgress, BackupResult, BackupSummary } from "../../../shared/contracts";
-import { t } from "../../../shared/uiStrings";
-import { useUiPreferences } from "../hooks/useUiPreferences";
+import { useT } from "../hooks/useT";
 
 function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
@@ -17,12 +16,7 @@ function formatBytes(bytes: number): string {
  *  cancelled part-way without losing what was already copied. */
 export function LibraryBackupSection(props: { selectedIds?: string[] }) {
   const selectedIds = props.selectedIds;
-  const { uiLanguage } = useUiPreferences();
-  const tr = (key: string, values?: Record<string, string | number>) => {
-    let value = t(key, uiLanguage);
-    for (const [name, replacement] of Object.entries(values ?? {})) value = value.replaceAll(`{${name}}`, String(replacement));
-    return value;
-  };
+    const tr = useT();
 
   const scopeIds = selectedIds && selectedIds.length > 0 ? selectedIds : undefined;
   const scopeIdsRef = useRef(scopeIds);

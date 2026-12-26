@@ -1,8 +1,8 @@
 import { useEffect } from "react";
 import type { MovieRecord } from "../../../shared/contracts";
 import { resolveMovieTitle } from "../../../shared/titleLanguage";
-import { t } from "../../../shared/uiStrings";
 import { useUiPreferences } from "../hooks/useUiPreferences";
+import { useT } from "../hooks/useT";
 
 interface ContextMenuState {
   movie: MovieRecord;
@@ -21,6 +21,7 @@ interface ContextMenuProps {
   onShowInFolder: () => void;
   onRefreshPoster: () => void;
   onMove: () => void;
+  onMoveToFolder?: () => void;
   onToggleSelect: () => void;
   onCopyPath: () => void;
   onRemoveLibrary?: () => void;
@@ -47,6 +48,7 @@ export function ContextMenu({
   onShowInFolder,
   onRefreshPoster,
   onMove,
+  onMoveToFolder,
   onToggleSelect,
   onCopyPath,
   onRemoveLibrary,
@@ -62,12 +64,8 @@ export function ContextMenu({
   onTrimMovie,
 }: ContextMenuProps) {
   const { movie, x, y } = contextMenu;
-  const { titleLanguage, uiLanguage } = useUiPreferences();
-  const tr = (key: string, values?: Record<string, string | number>) => {
-    let value = t(key, uiLanguage);
-    for (const [name, replacement] of Object.entries(values ?? {})) value = value.replaceAll(`{${name}}`, String(replacement));
-    return value;
-  };
+  const { titleLanguage } = useUiPreferences();
+  const tr = useT();
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
@@ -133,18 +131,25 @@ export function ContextMenu({
         </li>
         <li className="ctx-sep" />
         {onTrimMovie && <li><button className="ctx-item" type="button" onClick={onTrimMovie}>{tr("context.trimMovie")}</button></li>}
+        {/* ── File operations: rename, move, mode switch ── */}
+        {onAutoRename && <li><button className="ctx-item" type="button" onClick={onAutoRename}>{tr("context.renameMetadata")}</button></li>}
+        {onRenameFile && <li><button className="ctx-item" type="button" onClick={onRenameFile}>{tr("context.renameFile")}</button></li>}
+        {onRenameAndMove && <li><button className="ctx-item" type="button" onClick={onRenameAndMove}>{tr("context.renameAndMove")}</button></li>}
         <li>
           <button className="ctx-item" onClick={onMove} type="button">
             {tr(movie.libraryMode === "normal" ? "context.moveGentle" : "context.moveNormal")}
           </button>
         </li>
+        {onMoveToFolder && <li><button className="ctx-item" type="button" onClick={onMoveToFolder}>{tr("context.moveToFolder")}</button></li>}
         <li className="ctx-sep" />
+        {/* ── Selection ── */}
         <li>
           <button className="ctx-item" onClick={onToggleSelect} type="button">
             {tr(isSelected ? "context.deselect" : "context.select")}
           </button>
         </li>
         <li className="ctx-sep" />
+        {/* ── Clipboard ── */}
         <li>
           <button className="ctx-item" onClick={onCopyPath} type="button">
             {tr("context.copyPath")}
@@ -157,10 +162,9 @@ export function ContextMenu({
             </button>
           </li>
         )}
-        {onAutoRename && <li><button className="ctx-item" type="button" onClick={onAutoRename}>{tr("context.renameMetadata")}</button></li>}
         {onEditDisplayName && <li><button className="ctx-item" type="button" onClick={onEditDisplayName}>{tr("context.editDisplayName")}</button></li>}
-        {onRenameFile && <li><button className="ctx-item" type="button" onClick={onRenameFile}>{tr("context.renameFile")}</button></li>}
-        {onRenameAndMove && <li><button className="ctx-item" type="button" onClick={onRenameAndMove}>{tr("context.renameAndMove")}</button></li>}
+        <li className="ctx-sep" />
+        {/* ── Destructive ── */}
         {onRemoveLibrary && <li><button className="ctx-item" type="button" onClick={onRemoveLibrary}>{tr("context.removeLibrary")}</button></li>}
         {onTrashFile && <li><button className="ctx-item" type="button" onClick={onTrashFile}>{tr("context.deleteFile")}</button></li>}
         {onDeletePermanently && <li><button className="ctx-item ctx-item-danger" type="button" onClick={onDeletePermanently}>{tr("context.deletePermanent")}</button></li>}

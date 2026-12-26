@@ -6,7 +6,7 @@ import { extractStrictJavVideoIdCandidates, extractVideoIdCandidates } from "../
 import styles from './PlayerPage.module.css';
 import { resolveMovieTitle } from "../../../shared/titleLanguage";
 import { useUiPreferences } from "../hooks/useUiPreferences";
-import { t } from "../../../shared/uiStrings";
+import { useT } from "../hooks/useT";
 
 function buildVideoFilter(settings: PlayerSettings): string {
   const strength = Math.max(0, Math.min(100, settings.videoFilterStrength)) / 100;
@@ -173,6 +173,7 @@ export function PlayerPage({
 }: PlayerPageProps) {
   const [isConverting, setIsConverting] = useState(false);
   const { uiLanguage, titleLanguage } = useUiPreferences();
+  const tr = useT();
   const localText = (english: string, chinese: string) => uiLanguage === "zh" ? chinese : english;
   const playerMovie = movies.find((m) => m.id === playerMovieId) ?? allMoviesPool.find((m) => m.id === playerMovieId) ?? null;
   const allPlayerMovies = allMoviesPool.length > 0 ? allMoviesPool : movies;
@@ -277,9 +278,9 @@ export function PlayerPage({
       {detachedWindow && frameless && (
         <div className="player-window-bar">
           <div className="player-window-actions">
-            <button aria-label={t("player.minimizeWindow", uiLanguage)} title={t("player.minimize", uiLanguage)} type="button" onClick={() => onWindowAction?.("minimize")}>−</button>
+            <button aria-label={tr("player.minimizeWindow")} title={tr("player.minimize")} type="button" onClick={() => onWindowAction?.("minimize")}>−</button>
             <button aria-label={windowMaximized ? "Restore player window" : "Maximize player window"} title={windowMaximized ? "Restore" : "Maximize"} type="button" onClick={() => onWindowAction?.("maximize")}>{windowMaximized ? "❐" : "□"}</button>
-            <button className="player-window-close" aria-label={t("player.closeWindow", uiLanguage)} title={t("player.close", uiLanguage)} type="button" onClick={() => onWindowAction?.("close")}>×</button>
+            <button className="player-window-close" aria-label={tr("player.closeWindow")} title={tr("player.close")} type="button" onClick={() => onWindowAction?.("close")}>×</button>
           </div>
         </div>
       )}
@@ -291,7 +292,7 @@ export function PlayerPage({
           )}
           <div className="player-now-playing-copy">
             <span className="player-pick-title">
-              {playerMovie ? resolveMovieTitle(playerMovie, titleLanguage) : t("player.noMovie", uiLanguage)}
+              {playerMovie ? resolveMovieTitle(playerMovie, titleLanguage) : tr("player.noMovie")}
               {playerMovie && getPosterSourceBadge(playerMovie.posterSource) && (
                 <span
                   className="poster-source-badge inline"
@@ -320,21 +321,21 @@ export function PlayerPage({
               setPlayerSettings((s) => ({ ...s, autoPlayNext: true }));
               await loadMovieIntoPlayer(allPlayerMovies[0]);
               if (videoRef.current) { void videoRef.current.play().catch(() => {}); }
-            }}>{t("player.playAll", uiLanguage)}</button>
+            }}>{tr("player.playAll")}</button>
             <button className="ghost-button" type="button" onClick={() => {
               const next = !playerMuted;
               setPlayerMuted(next);
               if (videoRef.current) videoRef.current.muted = next;
-            }}>{playerMuted ? t("player.unmuteAll", uiLanguage) : t("player.muteAll", uiLanguage)}</button>
-            <button className="ghost-button" type="button" onClick={() => setVideoHidden((v) => !v)}>{videoHidden ? t("player.showVideo", uiLanguage) : t("player.hideVideo", uiLanguage)}</button>
+            }}>{playerMuted ? tr("player.unmuteAll") : tr("player.muteAll")}</button>
+            <button className="ghost-button" type="button" onClick={() => setVideoHidden((v) => !v)}>{videoHidden ? tr("player.showVideo") : tr("player.hideVideo")}</button>
           </div>
           <button
             className={`ghost-button${playerShowSubPanel ? " active" : ""}`}
             onClick={() => setPlayerShowSubPanel((v) => !v)}
-            title={t("player.subtitles", uiLanguage)}
+            title={tr("player.subtitles")}
             type="button"
           >
-            {t("player.subtitles", uiLanguage)} {playerSubSearching ? "…" : playerSubtitles.length > 0 ? `(${playerSubtitles.length})` : ""}
+            {tr("player.subtitles")} {playerSubSearching ? "…" : playerSubtitles.length > 0 ? `(${playerSubtitles.length})` : ""}
           </button>
           {/* Compact movie picker */}
           <div className="player-movie-selector">
@@ -342,9 +343,9 @@ export function PlayerPage({
               className={`ghost-button${playerShowMovieList ? " active" : ""}`}
               onClick={() => setPlayerShowMovieList((v) => !v)}
               type="button"
-              title={t("player.pickMovie", uiLanguage)}
+              title={tr("player.pickMovie")}
             >
-              ≡ {t("player.movies", uiLanguage)}
+              ≡ {tr("player.movies")}
             </button>
             {showDropdown && (
               <div className={`player-movie-dropdown ${closingDropdown ? "exit" : "enter"}`}>
@@ -357,7 +358,7 @@ export function PlayerPage({
                   ) : null;
                 })()}
                 {allPlayerMovies.length === 0 ? (
-                  <p className={`subtle ${styles.noMoviesSubtle}`}>{t("player.noMovies", uiLanguage)}</p>
+                  <p className={`subtle ${styles.noMoviesSubtle}`}>{tr("player.noMovies")}</p>
                 ) : allPlayerMovies.map((m) => (
                   <button
                     key={m.id}
@@ -396,15 +397,15 @@ export function PlayerPage({
           {videoHidden ? (
             <div className="player-empty">
               <div className="player-empty-card">
-                <p className="eyebrow">{t("player.hiddenPlayback", uiLanguage)}</p>
-                <h3>{t("player.videoHidden", uiLanguage)}</h3>
+                <p className="eyebrow">{tr("player.hiddenPlayback")}</p>
+                <h3>{tr("player.videoHidden")}</h3>
                 <p className="subtle">
-                  {t("player.hiddenHelp", uiLanguage)}
+                  {tr("player.hiddenHelp")}
                 </p>
                 <div className="player-empty-pills">
                   <span>Space</span>
-                  <span>{t("player.seekWheel", uiLanguage)}</span>
-                  <span>{t("nav.generation", uiLanguage)}</span>
+                  <span>{tr("player.seekWheel")}</span>
+                  <span>{tr("nav.generation")}</span>
                 </div>
               </div>
             </div>
@@ -448,10 +449,10 @@ export function PlayerPage({
                 const mediaError = videoRef.current?.error;
                 const message =
                   mediaError?.code === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED
-                    ? t("player.unsupportedFormat", uiLanguage)
+                    ? tr("player.unsupportedFormat")
                     : mediaError?.code === MediaError.MEDIA_ERR_DECODE
-                      ? t("player.decodeFailed", uiLanguage)
-                      : t("player.loadFailed", uiLanguage);
+                      ? tr("player.decodeFailed")
+                      : tr("player.loadFailed");
                 setPlayerPlaybackError(message);
                 setPlayerPlaying(false);
               }}
@@ -474,7 +475,7 @@ export function PlayerPage({
                   kind="subtitles"
                   src={playerSubTrackUrl}
                   srcLang={playerSubTrackLang}
-                  label={t("player.trackLabel", uiLanguage)}
+                  label={tr("player.trackLabel")}
                   default
                 />
               )}
@@ -482,22 +483,22 @@ export function PlayerPage({
           ) : (
             <div className="player-empty">
               <div className="player-empty-card">
-                <p className="eyebrow">{t("player.ready", uiLanguage)}</p>
-                <h3>{t("player.selectMovie", uiLanguage)}</h3>
+                <p className="eyebrow">{tr("player.ready")}</p>
+                <h3>{tr("player.selectMovie")}</h3>
                 <p className="subtle">
-                  {t("player.selectMovieHelp", uiLanguage)}
+                  {tr("player.selectMovieHelp")}
                 </p>
                 <div className="player-empty-pills">
-                  <span>{t("player.previousNext", uiLanguage)}</span>
-                  <span>{t("player.speed", uiLanguage)}</span>
-                  <span>{t("nav.generation", uiLanguage)}</span>
+                  <span>{tr("player.previousNext")}</span>
+                  <span>{tr("player.speed")}</span>
+                  <span>{tr("nav.generation")}</span>
                 </div>
               </div>
             </div>
           )}
           {playerPlaybackError && (
             <div className="player-error">
-              <strong>{t("player.playbackError", uiLanguage)}</strong>
+              <strong>{tr("player.playbackError")}</strong>
               <p>{playerPlaybackError}</p>
               <div className="player-error-actions">
                 <button className="player-btn" type="button" onClick={() => { if (playerMovie) void loadMovieIntoPlayer(playerMovie); }}>
@@ -514,12 +515,12 @@ export function PlayerPage({
                       setIsConverting(false);
                     }}
                   >
-                    {isConverting ? t("player.converting", uiLanguage) : t("player.convertPlay", uiLanguage)}
+                    {isConverting ? tr("player.converting") : tr("player.convertPlay")}
                   </button>
                 )}
                 {playerMovie && (
                   <button className="player-btn" type="button" onClick={() => void playerOpenFile(playerMovie.sourcePath)}>
-                    {t("player.openSystemPlayer", uiLanguage)}
+                    {tr("player.openSystemPlayer")}
                   </button>
                 )}
               </div>
@@ -533,7 +534,7 @@ export function PlayerPage({
           {playerShowConfig && (
             <div className="player-config-panel">
               <div className="player-config-section">
-                <label>{t("player.speed", uiLanguage)}</label>
+                <label>{tr("player.speed")}</label>
                 <div className="player-speed-grid">
                   {[0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3].map((s) => (
                     <button
@@ -547,33 +548,33 @@ export function PlayerPage({
               </div>
               <div className="player-config-section">
                 <label>
-                  {t("player.wheelSeek", uiLanguage).replace("{seconds}", String(playerSettings.seekDuration))}
+                  {tr("player.wheelSeek", { seconds: String(playerSettings.seekDuration) })}
                   <input
                     type="range"
                     min={1}
                     max={60}
                     step={1}
                     value={playerSettings.seekDuration}
-                    aria-label={t("player.seekSeconds", uiLanguage)}
+                    aria-label={tr("player.seekSeconds")}
                     onChange={(e) => setPlayerSettings((s) => ({ ...s, seekDuration: Number(e.target.value) }))}
                   />
                 </label>
               </div>
               <div className="player-config-section">
                 <label>
-                  {t("player.subtitleSize", uiLanguage).replace("{size}", String(playerSettings.subtitleFontSize))}
+                  {tr("player.subtitleSize", { size: String(playerSettings.subtitleFontSize) })}
                   <input id="subtitle-size" type="range" min={12} max={48}
                     value={playerSettings.subtitleFontSize}
-                    aria-label={t("player.fontSize", uiLanguage)}
+                    aria-label={tr("player.fontSize")}
                     onChange={(e) => setPlayerSettings((s) => ({ ...s, subtitleFontSize: Number(e.target.value) }))}
                   />
                 </label>
               </div>
               <div className="player-config-section">
                 <label>
-                  {t("player.subtitleColor", uiLanguage)}
+                  {tr("player.subtitleColor")}
                   <input id="subtitle-color" type="color" value={playerSettings.subtitleColor}
-                    aria-label={t("player.subColor", uiLanguage)}
+                    aria-label={tr("player.subColor")}
                     onChange={(e) => setPlayerSettings((s) => ({ ...s, subtitleColor: e.target.value }))}
                   />
                 </label>
@@ -583,7 +584,7 @@ export function PlayerPage({
                   <input id="player-autoplay-next" type="checkbox" checked={playerSettings.autoPlayNext}
                     onChange={(e) => setPlayerSettings((s) => ({ ...s, autoPlayNext: e.target.checked }))}
                   />
-                  {t("player.autoplayNext", uiLanguage)}
+                  {tr("player.autoplayNext")}
                 </label>
               </div>
               <div className="player-config-section player-config-row">
@@ -591,12 +592,12 @@ export function PlayerPage({
                   <input id="player-remember-position" type="checkbox" checked={playerSettings.rememberPosition}
                     onChange={(e) => setPlayerSettings((s) => ({ ...s, rememberPosition: e.target.checked }))}
                   />
-                  {t("player.rememberPosition", uiLanguage)}
+                  {tr("player.rememberPosition")}
                 </label>
               </div>
               <div className="player-config-section">
                 <label>
-                  {t("player.videoFilter", uiLanguage)}
+                  {tr("player.videoFilter")}
                   <select
                     className="filter-select"
                     value={playerSettings.videoFilterPreset}
@@ -607,18 +608,18 @@ export function PlayerPage({
                       }))
                     }
                   >
-                    <option value="none">{t("player.filterNone", uiLanguage)}</option>
-                    <option value="vivid">{t("player.filterVivid", uiLanguage)}</option>
-                    <option value="warm">{t("player.filterWarm", uiLanguage)}</option>
-                    <option value="cool">{t("player.filterCool", uiLanguage)}</option>
-                    <option value="mono">{t("player.filterMono", uiLanguage)}</option>
-                    <option value="sepia">{t("player.filterSepia", uiLanguage)}</option>
+                    <option value="none">{tr("player.filterNone")}</option>
+                    <option value="vivid">{tr("player.filterVivid")}</option>
+                    <option value="warm">{tr("player.filterWarm")}</option>
+                    <option value="cool">{tr("player.filterCool")}</option>
+                    <option value="mono">{tr("player.filterMono")}</option>
+                    <option value="sepia">{tr("player.filterSepia")}</option>
                   </select>
                 </label>
               </div>
               <div className="player-config-section">
                 <label>
-                  {t("player.filterStrength", uiLanguage).replace("{percent}", String(playerSettings.videoFilterStrength))}
+                  {tr("player.filterStrength", { percent: String(playerSettings.videoFilterStrength) })}
                   <input
                     type="range"
                     min={0}
@@ -641,7 +642,7 @@ export function PlayerPage({
                     setPlayerVolume(playerSettings.defaultVolume);
                     setPlayerShowConfig(false);
                   }}>
-                  {t("player.saveSettings", uiLanguage)}
+                  {tr("player.saveSettings")}
                 </button>
               </div>
             </div>
@@ -654,8 +655,8 @@ export function PlayerPage({
             min={0}
             max={playerDuration || 100}
             value={playerCurrentTime}
-            aria-label={t("player.seekAria", uiLanguage)}
-            title={t("player.dragSeek", uiLanguage)}
+            aria-label={tr("player.seekAria")}
+            title={tr("player.dragSeek")}
             onChange={(e) => {
               const t = Number(e.target.value);
               if (videoRef.current) videoRef.current.currentTime = t;
@@ -666,37 +667,37 @@ export function PlayerPage({
           />
           <div className="player-controls-row">
             <div className="player-controls-left">
-              <button className="player-btn" title={t("player.previous", uiLanguage)} type="button" onClick={() => {
+              <button className="player-btn" title={tr("player.previous")} type="button" onClick={() => {
                 const idx = allPlayerMovies.findIndex((m) => m.id === playerMovieId);
                 if (idx > 0) void loadMovieIntoPlayer(allPlayerMovies[idx - 1]);
               }}>⏮</button>
-              <button className="player-btn" title={t("player.seekBack", uiLanguage)} type="button" onClick={() => {
+              <button className="player-btn" title={tr("player.seekBack")} type="button" onClick={() => {
                 if (!videoRef.current) return;
                 videoRef.current.currentTime = Math.max(0, videoRef.current.currentTime - 10);
                 setPlayerCurrentTime(videoRef.current.currentTime);
                 void handlePlaybackTimeUpdate(videoRef.current.currentTime);
               }}>⏪</button>
-              <button className="player-btn player-btn-main" type="button" title={t("player.playPause", uiLanguage)} onClick={() => {
+              <button className="player-btn player-btn-main" type="button" title={tr("player.playPause")} onClick={() => {
                 if (!videoRef.current) return;
                 if (playerPlaying) { videoRef.current.pause(); }
                 else { void videoRef.current.play(); }
               }}>
                 {playerPlaying ? "⏸" : "▶"}
               </button>
-              <button className="player-btn" title={t("player.seekForward", uiLanguage)} type="button" onClick={() => {
+              <button className="player-btn" title={tr("player.seekForward")} type="button" onClick={() => {
                 if (!videoRef.current) return;
                 videoRef.current.currentTime = Math.min(videoRef.current.duration || 0, videoRef.current.currentTime + 10);
                 setPlayerCurrentTime(videoRef.current.currentTime);
                 void handlePlaybackTimeUpdate(videoRef.current.currentTime);
               }}>⏩</button>
-              <button className="player-btn" title={t("player.next", uiLanguage)} type="button" onClick={() => {
+              <button className="player-btn" title={tr("player.next")} type="button" onClick={() => {
                 const idx = allPlayerMovies.findIndex((m) => m.id === playerMovieId);
                 if (idx < allPlayerMovies.length - 1) void loadMovieIntoPlayer(allPlayerMovies[idx + 1]);
               }}>⏭</button>
               <span className="player-time">{formatTime(playerCurrentTime)} / {formatTime(playerDuration)}</span>
             </div>
             <div className="player-controls-right">
-              <button className="player-btn" title={t("player.mute", uiLanguage)} onClick={() => {
+              <button className="player-btn" title={tr("player.mute")} onClick={() => {
                 const next = !playerMuted;
                 setPlayerMuted(next);
                 if (videoRef.current) videoRef.current.muted = next;
@@ -718,7 +719,7 @@ export function PlayerPage({
               <span className="player-volume-value">{Math.round((playerMuted ? 0 : playerVolume) * 100)}%</span>
               <button
                 className="player-btn"
-                title={t("player.speedTitle", uiLanguage)}
+                title={tr("player.speedTitle")}
                 type="button"
                 onClick={() => {
                   const speeds = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3];
@@ -731,10 +732,10 @@ export function PlayerPage({
               <button
                 className={`player-btn${playerSubTrackUrl ? " active" : ""}`}
                 onClick={() => { if (playerSubTrackUrl) setPlayerSubTrackUrl(null); else setPlayerShowSubPanel(true); }}
-                title={t("player.subtitlesTitle", uiLanguage)}
+                title={tr("player.subtitlesTitle")}
                 type="button"
               >CC</button>
-              <button className="player-btn" title={t("player.fullscreen", uiLanguage)} type="button"
+              <button className="player-btn" title={tr("player.fullscreen")} type="button"
                 onClick={() => {
                   if (document.fullscreenElement) void document.exitFullscreen();
                   else void (playerContainerRef.current ?? videoRef.current)?.requestFullscreen?.();
@@ -742,13 +743,13 @@ export function PlayerPage({
                 {playerIsFullscreen ? "⊡" : "⛶"}
               </button>
               {detachedWindow && onToggleFrameless && (
-                <button className={`player-btn${frameless ? " active" : ""}`} title={t(frameless ? "player.standardFrame" : "player.framelessWindow", uiLanguage)} aria-label={t(frameless ? "player.standardFrame" : "player.framelessWindow", uiLanguage)} type="button" onClick={onToggleFrameless}>
+                <button className={`player-btn${frameless ? " active" : ""}`} title={tr(frameless ? "player.standardFrame" : "player.framelessWindow")} aria-label={tr(frameless ? "player.standardFrame" : "player.framelessWindow")} type="button" onClick={onToggleFrameless}>
                   {frameless ? "▣" : "□"}
                 </button>
               )}
               <div ref={playerConfigRef as React.RefObject<HTMLDivElement>} className={styles.configRelative}>                <button
                   className={`player-btn${playerShowConfig ? " active" : ""}`}
-                  title={t("player.playerSettings", uiLanguage)}
+                  title={tr("player.playerSettings")}
                   type="button"
                   onClick={() => setPlayerShowConfig((v) => !v)}
                 >⚙</button>
@@ -761,13 +762,13 @@ export function PlayerPage({
         {playerShowSubPanel && (
           <div className="player-sub-panel">
             <div className="player-sub-header">
-              <strong>{t("player.subtitlesTitle", uiLanguage)}</strong>
+              <strong>{tr("player.subtitlesTitle")}</strong>
               <button className="ghost-button" onClick={() => setPlayerShowSubPanel(false)} type="button">✕</button>
             </div>
 
             {playerSubTrackUrl && (
               <button className="player-sub-item active" onClick={() => { setPlayerSubTrackUrl(null); }} type="button">
-                {t("player.subtitleActive", uiLanguage)}
+                {tr("player.subtitleActive")}
               </button>
             )}
 
@@ -781,43 +782,43 @@ export function PlayerPage({
               </button>
             ))}
 
-            <div className="player-sub-divider">{t("player.onlineSubtitle", uiLanguage)}</div>
+            <div className="player-sub-divider">{tr("player.onlineSubtitle")}</div>
 
 
             <div className="player-sub-search-area">
               <div className="player-sub-field">
                 <label className="player-sub-id-label" htmlFor="player-sub-lang-select">
-                  {t("player.subtitleLanguage", uiLanguage)}
+                  {tr("player.subtitleLanguage")}
                 </label>
                 <select
                   id="player-sub-lang-select"
                   className="player-sub-lang-select"
-                  aria-label={t("player.targetLanguage", uiLanguage)}
+                  aria-label={tr("player.targetLanguage")}
                   value={playerSubTargetLang}
                   onChange={(e) => { setPlayerSubTargetLang(e.target.value); setPlayerSubtitles([]); setPlayerSubHasSearched(false); }}
                 >
-                  <option value="en">{t("lang.en", uiLanguage)}</option>
-                  <option value="ja">{t("lang.ja", uiLanguage)}</option>
-                  <option value="zh-hans">{t("lang.zhHans", uiLanguage)}</option>
-                  <option value="zh-hant">{t("lang.zhHant", uiLanguage)}</option>
-                  <option value="zh">{t("lang.zh", uiLanguage)}</option>
-                  <option value="ko">{t("lang.ko", uiLanguage)}</option>
-                  <option value="fr">{t("lang.fr", uiLanguage)}</option>
-                  <option value="es">{t("lang.es", uiLanguage)}</option>
-                  <option value="de">{t("lang.de", uiLanguage)}</option>
-                  <option value="pt">{t("lang.pt", uiLanguage)}</option>
-                  <option value="th">{t("lang.th", uiLanguage)}</option>
-                  <option value="vi">{t("lang.vi", uiLanguage)}</option>
-                  <option value="id">{t("lang.id", uiLanguage)}</option>
-                  <option value="ar">{t("lang.ar", uiLanguage)}</option>
-                  <option value="ru">{t("lang.ru", uiLanguage)}</option>
-                  <option value="it">{t("lang.it", uiLanguage)}</option>
-                  <option value="all">{t("lang.all", uiLanguage)}</option>
+                  <option value="en">{tr("lang.en")}</option>
+                  <option value="ja">{tr("lang.ja")}</option>
+                  <option value="zh-hans">{tr("lang.zhHans")}</option>
+                  <option value="zh-hant">{tr("lang.zhHant")}</option>
+                  <option value="zh">{tr("lang.zh")}</option>
+                  <option value="ko">{tr("lang.ko")}</option>
+                  <option value="fr">{tr("lang.fr")}</option>
+                  <option value="es">{tr("lang.es")}</option>
+                  <option value="de">{tr("lang.de")}</option>
+                  <option value="pt">{tr("lang.pt")}</option>
+                  <option value="th">{tr("lang.th")}</option>
+                  <option value="vi">{tr("lang.vi")}</option>
+                  <option value="id">{tr("lang.id")}</option>
+                  <option value="ar">{tr("lang.ar")}</option>
+                  <option value="ru">{tr("lang.ru")}</option>
+                  <option value="it">{tr("lang.it")}</option>
+                  <option value="all">{tr("lang.all")}</option>
                 </select>
               </div>
               <div className="player-sub-field">
                 <label className="player-sub-id-label" htmlFor="player-sub-search-query">
-                  {t("player.searchId", uiLanguage)}
+                  {tr("player.searchId")}
                 </label>
                 <input
                   id="player-sub-search-query"
@@ -826,7 +827,7 @@ export function PlayerPage({
                   value={playerSubSearchQuery}
                   onChange={e => setPlayerSubSearchQuery(e.target.value)}
                   onKeyDown={(e) => { if (e.key === "Enter" && playerSubSearchQuery.trim() && !playerSubSearching) void handleSearchSubtitles(playerSubSearchQuery.trim()); }}
-                  placeholder={t("player.detectedIdPlaceholder", uiLanguage)}
+                  placeholder={tr("player.detectedIdPlaceholder")}
                 />
               </div>
               <div className="player-sub-actions">
@@ -840,12 +841,12 @@ export function PlayerPage({
                     }
                   }}
                 >
-                  {t("player.searchTypedId", uiLanguage)}
+                  {tr("player.searchTypedId")}
                 </button>
                 <button
                   className="player-sub-search-btn player-sub-btn-secondary"
                   type="button"
-                  title={t("player.autoIdTitle", uiLanguage)}
+                  title={tr("player.autoIdTitle")}
                   disabled={playerSubSearching || !detectedSubtitleId}
                   onClick={() => {
                     if (detectedSubtitleId) {
@@ -855,22 +856,22 @@ export function PlayerPage({
                     }
                   }}
                 >
-                  {t("player.searchAutoId", uiLanguage)}
+                  {tr("player.searchAutoId")}
                 </button>
               </div>
             </div>
 
             {!currentVideoSearchId && (
-              <p className="player-sub-hint">{t("player.noDvdId", uiLanguage)}</p>
+              <p className="player-sub-hint">{tr("player.noDvdId")}</p>
             )}
             {playerSubSearching && (
-              <p className="player-sub-hint">{t("player.searching", uiLanguage)}</p>
+              <p className="player-sub-hint">{tr("player.searching")}</p>
             )}
             {!playerSubSearching && playerSubtitles.length === 0 && playerSubSearchQuery && (
               <p className="player-sub-hint">
                 {playerSubHasSearched
                   ? `No results for "${playerSubSearchQuery}".`
-                  : t("player.searchPrompt", uiLanguage)}
+                  : tr("player.searchPrompt")}
               </p>
             )}
 
@@ -889,7 +890,7 @@ export function PlayerPage({
                   disabled={playerSubDownloadingId === sub.id}
                   onClick={() => void handleDownloadSubtitle(sub)}
                 >
-                  {playerSubDownloadingId === sub.id ? "…" : t("player.download", uiLanguage)}
+                  {playerSubDownloadingId === sub.id ? "…" : tr("player.download")}
                 </button>
               </div>
             ))}

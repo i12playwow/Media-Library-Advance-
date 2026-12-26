@@ -61,7 +61,7 @@ async function readPoster(source) {
     if (!data.length || data.length > IMAGE_LIMIT) throw new Error('Image unavailable.');
     return { type: match[1].toLowerCase(), data };
   }
-  const local = /^file:/i.test(source) ? fileURLToPath(source) : source;
+  const local = /^(?:file|mla-media):/i.test(source) ? fileURLToPath(source.replace(/^mla-media:/i, 'file:')) : source;
   const types = { '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp', '.gif': 'image/gif', '.avif': 'image/avif' };
   const type = types[path.extname(local).toLowerCase()];
   if (!type || !path.isAbsolute(local) || local.startsWith('\\\\')) throw new Error('Image unavailable.');

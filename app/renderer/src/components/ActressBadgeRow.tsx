@@ -1,6 +1,5 @@
 import React from "react";
-import { t } from "../../../shared/uiStrings";
-import { useUiPreferences } from "../hooks/useUiPreferences";
+import { useT } from "../hooks/useT";
 import type { MovieActressFace } from "../hooks/useMovieActressIndex";
 
 interface ActressBadgeRowProps {
@@ -35,12 +34,7 @@ export const ActressBadgeRow = React.memo(function ActressBadgeRow({
   max = 3,
   size = "sm",
 }: ActressBadgeRowProps) {
-  const { uiLanguage } = useUiPreferences();
-  const tr = (key: string, values?: Record<string, string | number>) => {
-    let value = t(key, uiLanguage);
-    for (const [name, replacement] of Object.entries(values ?? {})) value = value.replaceAll(`{${name}}`, String(replacement));
-    return value;
-  };
+    const tr = useT();
   if (!faces.length) return null;
   const shown = faces.slice(0, max);
   const overflow = faces.length - shown.length;

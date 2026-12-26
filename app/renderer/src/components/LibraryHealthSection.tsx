@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import type { FtsHealth, MovieRecord } from "../../../shared/contracts";
-import { t } from "../../../shared/uiStrings";
 import { useUiPreferences } from "../hooks/useUiPreferences";
+import { useT } from "../hooks/useT";
 
 interface MissingActionState {
   busyId: string | null;
@@ -12,11 +12,7 @@ interface MissingActionState {
  *  actions for entries whose source file has disappeared. */
 export function LibraryHealthSection() {
   const { uiLanguage } = useUiPreferences();
-  const tr = (key: string, values?: Record<string, string | number>) => {
-    let value = t(key, uiLanguage);
-    for (const [name, replacement] of Object.entries(values ?? {})) value = value.replaceAll(`{${name}}`, String(replacement));
-    return value;
-  };
+  const tr = useT();
   const formatStamp = (iso: string | null): string => {
     if (!iso) {
       return tr("health.never");

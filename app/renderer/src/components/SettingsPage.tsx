@@ -16,8 +16,8 @@ import type {
   TitleLanguage,
   UiLanguage,
 } from "../../../shared/contracts";
-import { t } from "../../../shared/uiStrings";
 import { useUiPreferences } from "../hooks/useUiPreferences";
+import { useT } from "../hooks/useT";
 import {
   DEFAULT_MOVIE_LABEL_FIELDS,
   MOVIE_LABEL_FIELDS,
@@ -132,12 +132,7 @@ export function SettingsPage({
   onRunSubtitleScan,
   onPickLibraryFolder
 }: SettingsPageProps) {
-  const { uiLanguage } = useUiPreferences();
-  const tr = (key: string, values?: Record<string, string | number>) => {
-    let value = t(key, uiLanguage);
-    for (const [name, replacement] of Object.entries(values ?? {})) value = value.replaceAll(`{${name}}`, String(replacement));
-    return value;
-  };
+  const tr = useT();
   const whisperModels: SubtitleGenerationModel[] = ["small", "medium", "large-v3"];
   const gentleShortcutInputId = "gentle-shortcut-key";
   const [gentleShortcutDraft, setGentleShortcutDraft] = useState("");
@@ -1051,7 +1046,7 @@ export function SettingsPage({
  *  context — no draft state, no separate save button. */
 function LanguagePanel() {
   const { titleLanguage, uiLanguage, setTitleLanguage, setUiLanguage } = useUiPreferences();
-  const tr = (key: string) => t(key, uiLanguage);
+  const tr = useT();
   return (
     <div className="panel">
       <p className="eyebrow">{tr("settings.language")}</p>

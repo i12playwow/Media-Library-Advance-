@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { MediaProcessingQueueState, ScanProgress } from "../../../shared/contracts";
-import { t } from "../../../shared/uiStrings";
-import { useUiPreferences } from "../hooks/useUiPreferences";
+import { useT } from "../hooks/useT";
 
 interface InvalidFileEntry {
   path: string;
@@ -46,12 +45,7 @@ export function AppTopBar({
   const showSubtitlePanel = subtitleJobs.length > 0;
   const [searchOpen, setSearchOpen] = useState(false);
   const searchRef = useRef<HTMLInputElement | null>(null);
-  const { uiLanguage } = useUiPreferences();
-  const tr = (key: string, values?: Record<string, string | number>) => {
-    let value = t(key, uiLanguage);
-    for (const [name, replacement] of Object.entries(values ?? {})) value = value.replaceAll(`{${name}}`, String(replacement));
-    return value;
-  };
+  const tr = useT();
   useEffect(() => {
     if (searchOpen) searchRef.current?.focus();
   }, [searchOpen]);
@@ -96,7 +90,7 @@ export function AppTopBar({
       {(showScanPanel || showConversionPanel || showSubtitlePanel) && (
         <div className="realtime-monitor-panels">
           {showScanPanel && (
-            <section className="panel realtime-monitor" aria-label={t("topbar.scanMonitor", uiLanguage)}>
+            <section className="panel realtime-monitor" aria-label={tr("topbar.scanMonitor")}>
               <div className="realtime-monitor-row">
                 <span className="monitor-status active">{tr("topbar.monitorScan")}</span>
                 <span className="realtime-monitor-stat">

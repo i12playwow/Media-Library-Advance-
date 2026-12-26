@@ -1,7 +1,6 @@
 import type React from "react";
 import { useRef, useState } from "react";
-import { t } from "../../../shared/uiStrings";
-import { useUiPreferences } from "../hooks/useUiPreferences";
+import { useT } from "../hooks/useT";
 
 interface PlayerPopupProps {
   title: string;
@@ -21,8 +20,7 @@ interface PlayerPopupProps {
  * closing pauses playback and unmounts the popup.
  */
 export function PlayerPopup({ title, onClose, onSeek, children }: PlayerPopupProps) {
-  const { uiLanguage } = useUiPreferences();
-  const tr = (key: string) => t(key, uiLanguage);
+  const tr = useT();
   const [position, setPosition] = useState<{ x: number; y: number } | null>(null);
   const [size, setSize] = useState<{ width: number; height: number } | null>(null);
   const dragStateRef = useRef<{ offsetX: number; offsetY: number } | null>(null);

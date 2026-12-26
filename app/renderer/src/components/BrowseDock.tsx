@@ -1,7 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import type { LibraryMode } from "../../../shared/contracts";
-import { t } from "../../../shared/uiStrings";
-import { useUiPreferences } from "../hooks/useUiPreferences";
+import { useT } from "../hooks/useT";
 import { LibraryModeSwitch } from "./LibraryModeSwitch";
 
 export type BrowseDensity = "icons" | "cards";
@@ -95,12 +94,7 @@ function writeCollapsed(view: BrowseView, value: CollapsedMap): void {
  * so it travels with the panel and never floats over the sidebar.
  */
 export function BrowseDock({ view, scan, filter }: BrowseDockProps) {
-  const { uiLanguage } = useUiPreferences();
-  const tr = (key: string, values?: Record<string, string | number>) => {
-    let value = t(key, uiLanguage);
-    for (const [name, replacement] of Object.entries(values ?? {})) value = value.replaceAll(`{${name}}`, String(replacement));
-    return value;
-  };
+    const tr = useT();
   const [collapsed, setCollapsed] = useState<CollapsedMap>(() => readCollapsed(view));
   useEffect(() => {
     setCollapsed(readCollapsed(view));

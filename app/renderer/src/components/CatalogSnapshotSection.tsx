@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import type { CatalogSnapshotFile, CatalogSnapshotRestoreResult, CatalogSnapshotWriteResult } from "../../../shared/contracts";
-import { t } from "../../../shared/uiStrings";
-import { useUiPreferences } from "../hooks/useUiPreferences";
+import { useT } from "../hooks/useT";
 
 function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
@@ -23,12 +22,7 @@ function formatDate(iso: string | null): string {
  *  cheap safety net next to the full media copy — a few MB, not a second
  *  copy of the library — and it can be re-applied without touching videos. */
 export function CatalogSnapshotSection() {
-  const { uiLanguage } = useUiPreferences();
-  const tr = (key: string, values?: Record<string, string | number>) => {
-    let value = t(key, uiLanguage);
-    for (const [name, replacement] of Object.entries(values ?? {})) value = value.replaceAll(`{${name}}`, String(replacement));
-    return value;
-  };
+    const tr = useT();
 
   const [busy, setBusy] = useState<"saving" | "restoring" | null>(null);
   const [saved, setSaved] = useState<CatalogSnapshotWriteResult | null>(null);

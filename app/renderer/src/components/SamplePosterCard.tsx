@@ -1,5 +1,4 @@
-import { t } from "../../../shared/uiStrings";
-import { useUiPreferences } from "../hooks/useUiPreferences";
+import { useT } from "../hooks/useT";
 
 export type Sample = {
   title: string;
@@ -12,14 +11,14 @@ export function SamplePosterCard(props: {
   small?: boolean;
 }) {
   const { sample, small = false } = props;
-  const { uiLanguage } = useUiPreferences();
+  const tr = useT();
   const className = small ? "sample-poster small" : "sample-poster";
 
   return (
     <div className={className} style={{ background: sample.accent }}>
       <div className="sample-poster-shade" />
       <div className="sample-poster-content">
-        <span>{t("sample.featured", uiLanguage)}</span>
+        <span>{tr("sample.featured")}</span>
         <strong>{sample.title}</strong>
         <small>{sample.year}</small>
       </div>

@@ -1,5 +1,4 @@
-import { t } from "../../../shared/uiStrings";
-import { useUiPreferences } from "../hooks/useUiPreferences";
+import { useT } from "../hooks/useT";
 
 interface ActressContextMenuState {
   name: string;
@@ -18,8 +17,7 @@ interface ActressContextMenuProps {
 
 export function ActressContextMenu({ menu, onClose, onSetPhoto, onRemovePhoto, onViewTitles }: ActressContextMenuProps) {
   const { name, x, y } = menu;
-  const { uiLanguage } = useUiPreferences();
-  const tr = (key: string) => t(key, uiLanguage);
+  const tr = useT();
   return (
     <div
       className="ctx-backdrop"

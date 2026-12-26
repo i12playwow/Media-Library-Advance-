@@ -92,8 +92,7 @@ export const DEFAULT_SCAN_OPTIONS: ScanAutomationOptions = {
   importOnlyCompleteVideos: true,
   importBetterQuality: true,
   autoResolveDuplicates: false,
-  moveRename: true,
-  copyToLibrary: false,
+  fileAction: "move-rename",
   scanAllSubfolders: true,
   resolveLongPath: true,
   autoConvertToMp4: false,
@@ -132,8 +131,11 @@ export async function scanLibraries(
     ...DEFAULT_SCAN_OPTIONS,
     ...options?.scanOptions
   };
-  if (scanOptions.renameOnly) Object.assign(scanOptions, {
-    moveRename: false, copyToLibrary: false, autoConvertToMp4: false,
+  // The "rename" action renames files in place but does not move them, convert
+  // them, resolve duplicates, or download subtitles — it only applies the
+  // filename template to the current folder.
+  if (scanOptions.fileAction === "rename") Object.assign(scanOptions, {
+    autoConvertToMp4: false,
     autoResolveDuplicates: false, importBetterQuality: false, autoDownloadSubtitleFromSubtitleCat: false
   });
   const metadataSettings = database.getMetadataSettings();
@@ -184,14 +186,14 @@ export async function scanLibraries(
         for (let offset = 0; offset < videoFiles.length; offset += 16) {
           if (cancelToken?.cancelled) break;
           const batch = videoFiles.slice(offset, offset + 16).filter((videoFile) => {
-            if (!scanOptions.renameOnly && scanOptions.javOnly !== false && !isJavMoviePath(videoFile)) { skipped++; return false; }
+            if (scanOptions.fileAction !== "rename" && scanOptions.javOnly !== false && !isJavMoviePath(videoFile)) { skipped++; return false; }
             const resolved = path.resolve(videoFile);
             const key = process.platform === "win32" ? resolved.toLowerCase() : resolved;
             if (discoveredPaths.has(key)) return false;
             discoveredPaths.add(key);
             return true;
           });
-          const checks = await Promise.all(batch.map(async (file: string) => { if (!scanOptions.renameOnly && await importHistory.shouldSkip(file)) { skipped++; skippedAlreadyScanned++; return false; } return true; }));
+          const checks = await Promise.all(batch.map(async (file: string) => { if (scanOptions.fileAction !== "rename" && await importHistory.shouldSkip(file)) { skipped++; skippedAlreadyScanned++; return false; } return true; }));
           const eligibleBatch = batch.filter((_, index) => checks[index]);
           candidates.push(...await Promise.all(eligibleBatch.map(async (videoFile) => ({
             mode: libraryMode,
@@ -237,7 +239,7 @@ export async function scanLibraries(
     };
   }
 
-  const processingGroups = scanOptions.renameOnly ? candidates.map(candidate => [candidate]) : buildProcessingGroups(candidates, scanOptions.importBetterQuality);
+  const processingGroups = scanOptions.fileAction === "rename" ? candidates.map(candidate => [candidate]) : buildProcessingGroups(candidates, scanOptions.importBetterQuality);
 
   // Collect groups that have more than one file (duplicates) for user review
   const duplicateGroups: DuplicateGroup[] = processingGroups
@@ -321,7 +323,7 @@ export async function scanLibraries(
     }
 
     try {
-      if (scanOptions.renameOnly) {
+      if (scanOptions.fileAction === "rename") {
         const result = await withMutationLock(() => require("./renameOnlyScan.cjs").renameScanCandidate(database, candidate, {
           organizationSettings, resolveLongPath: scanOptions.resolveLongPath, buildTargetVideoPath, readNfoMetadata,
           findMatchingSubtitles: findMatchingSubtitleCandidates
@@ -368,7 +370,7 @@ export async function scanLibraries(
       // NFO title is used as a secondary fallback (local metadata).
       const metadataTitle = onlineMetadata?.resolvedTitle?.trim() || null;
       const nfoTitle = nfoData.title?.trim() || null;
-      const useMetadataRename = scanOptions.autoMetadataRename !== false && scanOptions.moveRename;
+      const useMetadataRename = scanOptions.autoMetadataRename !== false && scanOptions.fileAction === "move-rename";
       const resolvedTitle = useMetadataRename
         ? (metadataTitle || nfoTitle || candidate.parsed.title)
         : candidate.parsed.title;
@@ -453,7 +455,7 @@ export async function scanLibraries(
         // Save poster image file into the movie folder
         try {
           const posterMovie = database.getMovie(movieId);
-          if (scanOptions.moveRename && posterMovie?.posterUrl?.startsWith("http")) {
+          if ((scanOptions.fileAction === "move-rename" || scanOptions.fileAction === "move") && posterMovie?.posterUrl?.startsWith("http")) {
             await savePosterToFolder(processed.folderPath, posterMovie.posterUrl);
           }
         } catch {
@@ -641,11 +643,14 @@ async function applyProcessingOptions(params: {
       ? params.organizationSettings.gentleLibraryPath
       : params.organizationSettings.normalLibraryPath;
   const targetRoot = (workspaceRoot ?? "").trim() || params.root;
-  // Organize (rename + move into structured library folders) only when the
-  // scan's move/rename option is on. With moveRename=false the import is
-  // in-place: videos and matched subtitles stay exactly where they are, and
-  // no .nfo sidecars or conversions touch the source folder.
-  const needsOrganizedPlacement = params.scanOptions.moveRename;
+  // Organized placement (move into structured library folders) happens for
+  // both "move" and "move-rename" actions. The difference is whether the
+  // video file is also renamed using the filename template:
+  //   - "move"        → move to library folder, keep original filename
+  //   - "move-rename" → move to library folder, rename using template
+  // In-place and rename-only actions skip this block entirely.
+  const needsOrganizedPlacement = params.scanOptions.fileAction === "move" || params.scanOptions.fileAction === "move-rename";
+  const needsTemplateRename = params.scanOptions.fileAction === "move-rename";
 
   if (
     params.scanOptions.autoConvertToMp4 &&
@@ -665,16 +670,18 @@ async function applyProcessingOptions(params: {
       : currentFolderPath;
 
     const targetMp4Path = await ensureUniquePath(
-      buildTargetVideoPath(convertDirectory, {
-        libraryMode: params.libraryMode,
-        title: params.title,
-        year: params.year,
-        videoId: params.videoId ?? "",
-        actresses: params.actresses,
-        modelName: params.modelName,
-        resolveLongPath: params.scanOptions.resolveLongPath,
-        organizationSettings: params.organizationSettings
-      }, ".mp4")
+      needsTemplateRename
+        ? buildTargetVideoPath(convertDirectory, {
+            libraryMode: params.libraryMode,
+            title: params.title,
+            year: params.year,
+            videoId: params.videoId ?? "",
+            actresses: params.actresses,
+            modelName: params.modelName,
+            resolveLongPath: params.scanOptions.resolveLongPath,
+            organizationSettings: params.organizationSettings
+          }, ".mp4")
+        : path.join(convertDirectory, path.basename(currentVideoPath, path.extname(currentVideoPath)) + ".mp4")
     );
 
     try {
@@ -699,16 +706,18 @@ async function applyProcessingOptions(params: {
         organizationSettings: params.organizationSettings
       });
       const targetVideoPath = fitPath(await ensureUniquePath(
-        buildTargetVideoPath(targetDirectory, {
-          libraryMode: params.libraryMode,
-          title: params.title,
-          year: params.year,
-          videoId: params.videoId,
-          actresses: params.actresses,
-          modelName: params.modelName,
-          resolveLongPath: params.scanOptions.resolveLongPath,
-          organizationSettings: params.organizationSettings
-        }, path.extname(currentVideoPath))
+        needsTemplateRename
+          ? buildTargetVideoPath(targetDirectory, {
+              libraryMode: params.libraryMode,
+              title: params.title,
+              year: params.year,
+              videoId: params.videoId,
+              actresses: params.actresses,
+              modelName: params.modelName,
+              resolveLongPath: params.scanOptions.resolveLongPath,
+              organizationSettings: params.organizationSettings
+            }, path.extname(currentVideoPath))
+          : path.join(targetDirectory, path.basename(currentVideoPath))
       )).path;
 
       if (path.resolve(targetVideoPath) !== path.resolve(currentVideoPath)) {
@@ -728,19 +737,21 @@ async function applyProcessingOptions(params: {
       try {
         const extension = path.extname(subtitle.path);
         const targetSubtitlePath = fitPath(await ensureUniquePath(
-          buildTargetSubtitlePath({
-            directory: currentFolderPath,
-            title: params.title,
-            year: params.year,
-            videoId: params.videoId,
-            actresses: params.actresses,
-            modelName: params.modelName,
-            language: subtitle.language,
-            extension,
-            subtitleCount: currentSubtitles.length,
-            resolveLongPath: params.scanOptions.resolveLongPath,
-            organizationSettings: params.organizationSettings
-          })
+          needsTemplateRename
+            ? buildTargetSubtitlePath({
+                directory: currentFolderPath,
+                title: params.title,
+                year: params.year,
+                videoId: params.videoId,
+                actresses: params.actresses,
+                modelName: params.modelName,
+                language: subtitle.language,
+                extension,
+                subtitleCount: currentSubtitles.length,
+                resolveLongPath: params.scanOptions.resolveLongPath,
+                organizationSettings: params.organizationSettings
+              })
+            : path.join(currentFolderPath, path.basename(subtitle.path))
         )).path;
 
         if (path.resolve(targetSubtitlePath) !== path.resolve(subtitle.path)) {
@@ -1164,8 +1175,26 @@ export function extractSubtitleLanguage(filename: string): string {
   return "UND";
 }
 
+const GENERIC_FILENAME = /^(?:movie|video|film|main|feature)(?:[\s._-]*\d+)?$/i;
+const RELEASE_FOLDER_TAG = /\b(?:2160p|1080p|720p|480p|4k|bluray|bdrip|brrip|webrip|web[- ]?dl|hdtv|dvdrip|hdrip|x264|x265|h264|h265|hevc|avc|remux|xvid|divx|multi|vostfr|subfrench|truefrench|french|german|spanish|italian|portuguese|dutch|swedish|danish|norwegian|finnish|polish|russian|european)\b/i;
+
+/** True for `Title (2001)` / `Title.2001.1080p.BluRay` folder names. */
+function isReleaseFolderName(name: string): boolean {
+  return (
+    (/\b(19\d{2}|20\d{2})\b/.test(name) && RELEASE_FOLDER_TAG.test(name)) ||
+    /^.*?[\s._-]*[\(\[]\s*(19\d{2}|20\d{2})\s*[\)\]]/.test(name)
+  );
+}
+
 function parseMetadata(stem: string, filePath?: string): ParsedMetadata {
-  const normalized = stem.replace(/[._]+/g, " ").replace(/\s+/g, " ").trim();
+  // A generic filename (`movie.mkv`) inside a release-named folder takes its
+  // title and year from the folder.
+  const folderName = filePath ? path.basename(path.dirname(filePath)) : "";
+  const sourceStem =
+    GENERIC_FILENAME.test(stem.trim()) && folderName && isReleaseFolderName(folderName)
+      ? folderName
+      : stem;
+  const normalized = sourceStem.replace(/[._]+/g, " ").replace(/\s+/g, " ").trim();
   const withoutDuplicateMarkers = normalized
     .replace(/\((?:\d+)\)/g, " ")
     .replace(/\s+/g, " ")

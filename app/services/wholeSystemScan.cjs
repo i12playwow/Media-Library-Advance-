@@ -134,10 +134,17 @@ async function scanWholeSystem(database, { roots, resolveLongPath = true, autoDo
             importFile = target;
           }
           const stem = path.basename(entry.name, path.extname(entry.name));
+          // A generic filename (`movie.mkv`) inside a release-named folder
+          // (`Amelie (2001)`, `Amelie.2001.1080p.BluRay`) takes its title and
+          // year from the folder. Keep `stem` for subtitle matching.
+          const folderName = path.basename(directory);
+          const releaseFolderTag = /\b(?:2160p|1080p|720p|480p|4k|bluray|bdrip|brrip|webrip|web[- ]?dl|hdtv|dvdrip|hdrip|x264|x265|h264|h265|hevc|avc|remux|xvid|divx|multi|vostfr|subfrench|truefrench|french|german|spanish|italian|portuguese|dutch|swedish|danish|norwegian|finnish|polish|russian|european)\b/i;
+          const folderIsRelease = (/\b(19\d{2}|20\d{2})\b/.test(folderName) && releaseFolderTag.test(folderName)) || /^.*?[\s._-]*[\(\[]\s*(19\d{2}|20\d{2})\s*[\)\]]/.test(folderName);
+          const titleStem = /^(?:movie|video|film|main|feature)(?:[\s._-]*\d+)?$/i.test(stem.trim()) && folderIsRelease ? folderName : stem;
           // Mainstream / European release names: strip quality, language and
           // release-group tokens so the stored title is the film name only.
-          const cleanedStem = stem.replace(/[._]+/g, ' ').trim();
-          const isReleaseName = /\b(19\d{2}|20\d{2})\b/.test(cleanedStem) && /\b(?:2160p|1080p|720p|480p|4k|bluray|bdrip|brrip|webrip|web[- ]?dl|hdtv|dvdrip|hdrip|x264|x265|h264|h265|hevc|avc|remux|xvid|divx|multi|vostfr|subfrench|truefrench|french|german|spanish|italian|portuguese|dutch|swedish|danish|norwegian|finnish|polish|russian|european)\b/i.test(cleanedStem);
+          const cleanedStem = titleStem.replace(/[._]+/g, ' ').trim();
+          const isReleaseName = (/\b(19\d{2}|20\d{2})\b/.test(cleanedStem) && releaseFolderTag.test(cleanedStem)) || /^.*?[\s._-]*[\(\[]\s*(19\d{2}|20\d{2})\s*[\)\]]/.test(cleanedStem);
           const releaseTokenPattern = /^(?:2160p|1080p|720p|480p|4k|bluray|bdrip|brrip|webrip|web[- ]?dl|web|hdtv|dvdrip|hdrip|x264|x265|h264|h265|hevc|avc|remux|xvid|divx|multi|dual|dl|subbed|dubbed|vostfr|truefrench|subfrench|french|german|spanish|italian|portuguese|dutch|swedish|danish|norwegian|finnish|polish|russian|european|aac|ac3|eac3|dts|dts-hd|ddp|truehd|atmos|hdr10?|10bit|proper|repack|extended|unrated)$/i;
           const releaseTitle = isReleaseName
             ? cleanedStem
@@ -145,6 +152,8 @@ async function scanWholeSystem(database, { roots, resolveLongPath = true, autoDo
                 .replace(/[- ]([A-Za-z0-9]{2,20})$/, (match, token) => (releaseTokenPattern.test(token) ? match : ''))
                 // The last year is the release year, so a year in the title stays.
                 .replace(/\b(19\d{2}|20\d{2})\b(?=(?:(?!\b(?:19\d{2}|20\d{2})\b)[\s\S])*$)/, ' ')
+                // Clean up the brackets left by `Title (2001)`.
+                .replace(/[\(\[]\s*[\)\]]/g, ' ')
                 .replace(/\b(2160p|1080p|720p|480p|4k|bluray|bdrip|brrip|webrip|web[- ]?dl|web|hdtv|dvdrip|hdrip|x264|x265|h264|h265|hevc|avc|remux|xvid|divx|multi|dual|dl|subbed|dubbed|vostfr|truefrench|subfrench|french|german|spanish|italian|portuguese|dutch|swedish|danish|norwegian|finnish|polish|russian|european|aac|ac3|eac3|dts|dts-hd|ddp|truehd|atmos|hdr10?|10bit|proper|repack|extended|unrated)\b/gi, ' ')
                 .replace(/\s+/g, ' ')
                 .trim()
@@ -153,8 +162,8 @@ async function scanWholeSystem(database, { roots, resolveLongPath = true, autoDo
           const releaseYears = isReleaseName ? [...cleanedStem.matchAll(/\b(19\d{2}|20\d{2})\b/g)] : [];
           const year = isReleaseName
             ? releaseYears[releaseYears.length - 1]
-            : stem.match(/\b(19\d{2}|20\d{2})\b/);
-          const resolution = stem.match(/\b(2160|1080|720|480)p\b/i)?.[0].toUpperCase() || (/\b4k\b/i.test(stem) ? '2160P' : 'Unknown');
+            : titleStem.match(/\b(19\d{2}|20\d{2})\b/);
+          const resolution = titleStem.match(/\b(2160|1080|720|480)p\b/i)?.[0].toUpperCase() || (/\b4k\b/i.test(titleStem) ? '2160P' : 'Unknown');
           let videoId = null;
           try { videoId = require('../shared/videoId').extractVideoId(stem); } catch { videoId = stem.match(/[a-z]{2,8}-\d{2,7}/i)?.[0].toUpperCase() || null; }
           const id = existingId && importFile === file ? existingId : database.createMovieId(importFile);

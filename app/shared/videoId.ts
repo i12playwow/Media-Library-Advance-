@@ -252,7 +252,7 @@ function collectCandidates(value: string, strict: boolean): string[] {
     if (
       !strict &&
       separator === " " &&
-      RELEASE_TAG_PATTERN.test(normalized)
+      (/^(?:19|20)\d{2}$/.test(digits) || RELEASE_TAG_PATTERN.test(normalized))
     ) {
       continue;
     }

@@ -1,7 +1,6 @@
 import { useEffect, useRef } from "react";
 import type React from "react";
-import { t } from "../../../shared/uiStrings";
-import { useUiPreferences } from "../hooks/useUiPreferences";
+import { useT } from "../hooks/useT";
 
 interface PinPromptDialogProps {
   pinInput: string;
@@ -12,8 +11,7 @@ interface PinPromptDialogProps {
 
 export function PinPromptDialog({ pinInput, onPinChange, onUnlock, onClose }: PinPromptDialogProps) {
   const inputRef = useRef<HTMLInputElement>(null);
-  const { uiLanguage } = useUiPreferences();
-  const tr = (key: string) => t(key, uiLanguage);
+  const tr = useT();
 
   // Focus the PIN field on open so the shortcut flow (Ctrl+Shift+P) is
   // type-the-code immediately; Escape cancels like the other dialogs.

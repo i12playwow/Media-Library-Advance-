@@ -15,7 +15,7 @@ Object.defineProperty(window, "localStorage", {
   }
 });
 
-const emptyQueue: MediaProcessingQueueState = { jobs: [], running: false };
+const emptyQueue: MediaProcessingQueueState = { jobs: [], running: false, paused: false };
 
 function makeMovie(id: string, overrides: Partial<MovieRecord> = {}): MovieRecord {
   return {
@@ -156,6 +156,7 @@ describe("GenerationCenter", () => {
     const now = new Date().toISOString();
     const queue: MediaProcessingQueueState = {
       running: true,
+      paused: false,
       jobs: [
         { id: "run", movieId: "a", movieTitle: "Running title", kind: "generate-subtitle", status: "running", progress: 42, message: "Transcribing", error: null, createdAt: now, updatedAt: now },
         { id: "bad", movieId: "b", movieTitle: "Broken title", kind: "generate-subtitle", status: "failed", progress: 100, message: "Processing failed", error: "Whisper crashed", createdAt: now, updatedAt: now },

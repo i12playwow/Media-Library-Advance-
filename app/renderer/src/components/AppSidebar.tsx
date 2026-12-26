@@ -2,8 +2,7 @@ import { useLibraryCounts } from "./LibraryCounts";
 import React, { memo } from "react";
 import styles from './AppSidebar.module.css';
 import type { AppPage, LibraryMode, MovieRecord } from "../../../shared/contracts";
-import { t } from "../../../shared/uiStrings";
-import { useUiPreferences } from "../hooks/useUiPreferences";
+import { useT } from "../hooks/useT";
 
 interface PageEntry {
   id: AppPage;
@@ -51,8 +50,7 @@ export const AppSidebar = memo(function AppSidebar({
   statusMessage,
 }: AppSidebarProps) {
   const libraryTotals=useLibraryCounts(gentleUnlocked,movies.length);
-  const { uiLanguage } = useUiPreferences();
-  const tr = (key: string) => t(key, uiLanguage);
+  const tr = useT();
   return (
     <>
       <aside

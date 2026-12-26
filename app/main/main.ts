@@ -1749,6 +1749,10 @@ const linkActressMovies = require("../services/actressMovies.cjs").createActress
     return database.getActressRegions();
   });
 
+  guardedHandle("actress:getAliases", async () => {
+    return database.getActressAliases();
+  });
+
   guardedHandle("actress:getRegion", async (_event, name: string) => {
     return database.getActressRegion(name);
   });
@@ -1758,8 +1762,8 @@ const linkActressMovies = require("../services/actressMovies.cjs").createActress
   });
 
   guardedHandle("actress:refreshPhotos", async () => {
-    const { enrichActressPhotos } = await import("../services/metadataService.js");
-    const allMovies = database.listMovies({ includeGentle: gentleUnlocked, query: "" });
+    const { enrichActressPhotos, enrichActressAliases } = await import("../services/metadataService.js");
+    const allMovies = database.listMovies({ includeGentle: gentleUnlocked, includeMissing: true, query: "", limit: Number.MAX_SAFE_INTEGER });
     const names = new Set<string>();
     for (const movie of allMovies) {
       for (const name of movie.actresses) {
@@ -1767,6 +1771,7 @@ const linkActressMovies = require("../services/actressMovies.cjs").createActress
       }
     }
     await enrichActressPhotos(database, Array.from(names));
+    await enrichActressAliases(database, Array.from(names));
     return database.getAllActressPhotos();
   });
 

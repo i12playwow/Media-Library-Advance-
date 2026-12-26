@@ -1,6 +1,24 @@
 export type LibraryMode = "normal" | "gentle";
 export type ScanMode = LibraryMode | "all";
 
+/** What the scanner should do with a video file on disk after importing it.
+ *
+ *  `"inplace"`     — Leave the file exactly where it is. No rename, no move,
+ *                    no NFO sidecar, no poster file. The DB just records the
+ *                    path as-is.
+ *  `"rename"`      — Rename the video (and matching sidecars) in its current
+ *                    folder using the configured filename template. The file
+ *                    is NOT moved to a different directory.
+ *  `"move"`        — Move the file into the library folder structure (using
+ *                    the configured path templates) but keep its original
+ *                    filename. NFO and poster sidecars are written.
+ *  `"move-rename"` — Move the file into the library folder structure AND
+ *                    rename it using the configured filename template. This
+ *                    is the full "organized placement" mode: templates for
+ *                    both directory and filename, NFO + poster written.
+ */
+export type ScanFileAction = "inplace" | "rename" | "move" | "move-rename";
+
 export type AppPage =
   | "home"
   | "library"
@@ -408,6 +426,9 @@ export interface MediaProcessingJob {
 export interface MediaProcessingQueueState {
   jobs: MediaProcessingJob[];
   running: boolean;
+  /** When true the queue holds queued jobs but does not start them. The
+   *  operator must press Resume in the Generation Centre to clear this. */
+  paused: boolean;
 }
 
 /** What a subtitle job should do when the queue reaches it. The Sub-Gen page
@@ -573,9 +594,9 @@ export interface ScanAutomationOptions {
   importOnlyCompleteVideos: boolean;
   importBetterQuality: boolean;
   autoResolveDuplicates: boolean;
-  moveRename: boolean;
-  renameOnly?: boolean;
-  copyToLibrary: boolean;
+  /** What to do with the file on disk after import. Replaces the old
+   *  moveRename / renameOnly / copyToLibrary trio. */
+  fileAction: ScanFileAction;
   scanAllSubfolders: boolean;
   resolveLongPath: boolean;
   autoConvertToMp4: boolean;
@@ -591,8 +612,8 @@ export interface ScanAutomationOptions {
   javOnly?: boolean;
   /** When true, online metadata (title from JAVDatabase, JavDB, IMDb, or TMDB)
    *  is used to rename the file and folder before placing it in the library.
-   *  Only effective when moveRename is true. Falls back to the filename-parsed
-   *  title when no online metadata is available. */
+   *  Only effective when fileAction is "move-rename". Falls back to the
+   *  filename-parsed title when no online metadata is available. */
   autoMetadataRename?: boolean;
   /** When true (default), videos whose encoded stream is taller than wide are
    *  rejected during import. Existing portrait entries can be removed from the

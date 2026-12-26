@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { GuardsChainSegmentsResult, GuardsChainState } from "../../../shared/contracts";
-import { t } from "../../../shared/uiStrings";
-import { useUiPreferences } from "../hooks/useUiPreferences";
+import { useT } from "../hooks/useT";
 
 function shortDigest(digest: string): string {
   return `${digest.slice(0, 12)}…${digest.slice(-6)}`;
@@ -36,12 +35,7 @@ export function GuardsChainCard(props: {
   now?: Date;
 }) {
   const { state, chain, error, onRefresh, now } = props;
-  const { uiLanguage } = useUiPreferences();
-  const tr = (key: string, values?: Record<string, string | number>) => {
-    let value = t(key, uiLanguage);
-    for (const [name, replacement] of Object.entries(values ?? {})) value = value.replaceAll(`{${name}}`, String(replacement));
-    return value;
-  };
+    const tr = useT();
   const showSegments = chain?.status === "verified" || chain?.status === "unverified";
   const unverified = chain?.status === "unverified";
   return (

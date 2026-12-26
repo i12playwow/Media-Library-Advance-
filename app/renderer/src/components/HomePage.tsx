@@ -1,7 +1,6 @@
 import { useState } from "react";
-import type { AppShellState, MediaProcessingQueueState, MovieRecord, ScanSummary } from "../../../shared/contracts";
-import { t } from "../../../shared/uiStrings";
-import { useUiPreferences } from "../hooks/useUiPreferences";
+import type { AppShellState, MediaProcessingQueueState, ScanSummary } from "../../../shared/contracts";
+import { useT } from "../hooks/useT";
 import { SamplePosterCard } from "./SamplePosterCard";
 
 const popularSamples = [
@@ -14,14 +13,14 @@ const popularSamples = [
 ] as const;
 
 interface HomePageProps {
-  movies: MovieRecord[];
+  movieTotalCount: number;
   appState: AppShellState;
   lastScanSummary: ScanSummary | null;
   processingQueue?: MediaProcessingQueueState;
 }
 
-export function HomePage({ movies, appState, lastScanSummary, processingQueue }: HomePageProps) {
-  const libraryCount = movies.length;
+export function HomePage({ movieTotalCount, appState, lastScanSummary, processingQueue }: HomePageProps) {
+  const libraryCount = movieTotalCount;
   const gentleCount = appState.gentleUnlocked ? appState.roots.gentle.length : 0;
   const recentScans = (appState.scanHistory ?? []).length > 0
     ? appState.scanHistory
@@ -37,14 +36,7 @@ export function HomePage({ movies, appState, lastScanSummary, processingQueue }:
   const activeSubtitleJobs = subtitleJobs.filter((job) => job.status !== "failed");
   const failedCount = visibleQueueJobs.filter((job) => job.status === "failed").length;
   const [copiedLogs, setCopiedLogs] = useState(false);
-  const { uiLanguage } = useUiPreferences();
-  const tr = (key: string, values?: Record<string, string | number>) => {
-    let value = t(key, uiLanguage);
-    for (const [name, replacement] of Object.entries(values ?? {})) {
-      value = value.replaceAll(`{${name}}`, String(replacement));
-    }
-    return value;
-  };
+  const tr = useT();
 
   async function handleCopySubtitleLogs(): Promise<void> {
     if (subtitleSearchLogs.length === 0) {
@@ -161,7 +153,7 @@ export function HomePage({ movies, appState, lastScanSummary, processingQueue }:
           </section>
 
           {failedCount > 0 && (
-            <section className="panel processing-monitor-compact processing-monitor-failed-panel" aria-label={t("home.failedJobs", uiLanguage)}>
+            <section className="panel processing-monitor-compact processing-monitor-failed-panel" aria-label={tr("home.failedJobs")}>
               <div className="processing-monitor-summary">
                 <div>
                   <p className="eyebrow">{tr("home.realtimeMonitor")}</p>

@@ -2,8 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import type { LibraryMode } from "../../../shared/contracts";
 import type { BrowseDockFilterProps } from "./BrowseDock";
 import { LibraryModeSwitch } from "./LibraryModeSwitch";
-import { t } from "../../../shared/uiStrings";
-import { useUiPreferences } from "../hooks/useUiPreferences";
+import { useT } from "../hooks/useT";
 
 type Menu = "tags" | "display" | null;
 
@@ -46,12 +45,7 @@ export function JavBossFilterBar({
   sortOptions,
   view,
 }: JavBossFilterBarProps) {
-  const { uiLanguage } = useUiPreferences();
-  const tr = (key: string, values?: Record<string, string | number>) => {
-    let value = t(key, uiLanguage);
-    for (const [name, replacement] of Object.entries(values ?? {})) value = value.replaceAll(`{${name}}`, String(replacement));
-    return value;
-  };
+    const tr = useT();
   const [menu, setMenu] = useState<Menu>(null);
   const rootRef = useRef<HTMLDivElement | null>(null);
 

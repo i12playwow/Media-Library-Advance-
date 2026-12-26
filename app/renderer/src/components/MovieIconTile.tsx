@@ -4,7 +4,7 @@ import { DEFAULT_MOVIE_LABEL_FIELDS, buildMovieLabel } from "../../../shared/mov
 import { resolveMovieTitle } from "../../../shared/titleLanguage";
 import { PosterVisual } from "./PosterVisual";
 import { ActressBadgeRow } from "./ActressBadgeRow";
-import { t } from "../../../shared/uiStrings";
+import { useT } from "../hooks/useT";
 import { useUiPreferences } from "../hooks/useUiPreferences";
 import { facesForMovie, type MovieActressIndex } from "../hooks/useMovieActressIndex";
 
@@ -64,6 +64,7 @@ function MovieIconTileComponent({
   onDragStartMovie,
 }: MovieIconTileProps) {
   const { titleLanguage, uiLanguage } = useUiPreferences();
+  const tr = useT();
   const { primary, details } = buildMovieLabel(labelFields ?? DEFAULT_MOVIE_LABEL_FIELDS, movie, titleLanguage, uiLanguage);
   const headline = primary ?? resolveMovieTitle(movie, titleLanguage);
   // First detail row is normally the DVD ID — the one line that identifies a
@@ -144,10 +145,10 @@ function MovieIconTileComponent({
           <PosterVisual movie={movie} />
           {movie.subtitles.length > 0 && (
             <span
-              aria-label={t("tile.subtitlesAvailable", uiLanguage)}
+              aria-label={tr("tile.subtitlesAvailable")}
               className="subtitle-watermark"
               role="img"
-              title={t(movie.subtitles.length === 1 ? "tile.subtitleFile" : "tile.subtitleFiles", uiLanguage).replace("{count}", String(movie.subtitles.length))}
+              title={tr(movie.subtitles.length === 1 ? "tile.subtitleFile" : "tile.subtitleFiles", { count: movie.subtitles.length })}
             >
               CC
             </span>

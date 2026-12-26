@@ -1,8 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { ActressMetadataRescanSummary, AppPage, LibraryMode, MovieLabelField, MovieRecord } from "../../../shared/contracts";
 import { resolveMovieTitle } from "../../../shared/titleLanguage";
-import { t } from "../../../shared/uiStrings";
 import { useUiPreferences } from "../hooks/useUiPreferences";
+import { useT } from "../hooks/useT";
 import { MovieTile } from "./MovieTile";
 import { facesForMovie, type MovieActressIndex } from "../hooks/useMovieActressIndex";
 
@@ -113,11 +113,7 @@ export function ActressesPage({
   setActressSortMode
 }: ActressesPageProps) {
   const { uiLanguage, titleLanguage } = useUiPreferences();
-  const tr = (key: string, values?: Record<string, string | number>) => {
-    let value = t(key, uiLanguage);
-    for (const [name, replacement] of Object.entries(values ?? {})) value = value.replaceAll(`{${name}}`, String(replacement));
-    return value;
-  };
+  const tr = useT();
   const regionLabel = (value: string) => (uiLanguage === "zh" ? REGION_LABELS_ZH[value] ?? value : value);
   // Both titles are searchable so a user filtering in either language finds the profile.
   const movieSearchText = (movie: MovieRecord) => [movie.title, movie.titleEn ?? "", movie.titleZh ?? "", movie.videoId || ""];
@@ -495,7 +491,7 @@ export function ActressesPage({
                     <img src={photo} alt={`${active.name} ${index + 1}`} loading="lazy" />
                   </button>
                   <button className="ghost-button" type="button" onClick={() => void onRemoveActressPhoto(active.name, photo)}>
-                    {tr("actress.removePhotoNumbered", { index: index + 1 })}
+                    {tr("actress.removePhotoNumber", { number: index + 1 })}
                   </button>
                 </div>
               ))}
@@ -589,7 +585,7 @@ export function ActressesPage({
             ))}
           </div>
           <p className="subtle" aria-live="polite">
-            {tr("actress.matchingRegions", { count: directory.length, regions: regions.length })}
+            {tr("actress.matchingRegions", { profiles: directory.length, regions: regions.length })}
           </p>
           <div className="actress-grid" style={{ "--actress-cols": actressGridCols } as React.CSSProperties}>
             {directory.slice(0, browserLimit).map((entry) => (

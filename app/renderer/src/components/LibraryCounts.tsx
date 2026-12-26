@@ -1,6 +1,5 @@
 import React from 'react';
-import { t } from "../../../shared/uiStrings";
-import { useUiPreferences } from "../hooks/useUiPreferences";
+import { useT } from "../hooks/useT";
 type Counts = { cataloged: number; available: number | null; missing: number | null; normal: number; gentle: number | null; byMode?: { normal:{cataloged:number;available:number|null}; gentle:{cataloged:number;available:number|null}|null }; scope: 'all' | 'normal' };
 
 let cachedCounts: Counts | null = null;
@@ -41,6 +40,6 @@ export function useLibraryCounts(gentleUnlocked: boolean, revision: unknown) {
   return data && ((data.scope === 'all') === gentleUnlocked) ? data : null;
 }
 export function LibraryCounts({ gentleUnlocked, loaded, shown, matched, grouped }: { gentleUnlocked: boolean; loaded: number; shown: number; matched: number; grouped: boolean }) {
-  const { uiLanguage } = useUiPreferences();
-  return <section className="library-counts" aria-label={t("library.counts", uiLanguage)}><p className="library-counts-display" aria-live="polite">{shown.toLocaleString()} {t("library.posterCardsShown", uiLanguage)}</p></section>;
+  const tr = useT();
+  return <section className="library-counts" aria-label={tr("library.counts")}><p className="library-counts-display" aria-live="polite">{shown.toLocaleString()} {tr("library.posterCardsShown")}</p></section>;
 }

@@ -10,6 +10,7 @@ import {
   type SetStateAction,
 } from "react";
 import type { AppPage, LibraryMode, MovieModeCounts, MovieRecord } from "../../../shared/contracts";
+import { buildActressAliasIndex, normalizeActressNameKey, parseActressNameVariants } from "../../../shared/actressNames";
 import { SORT_MODES, type SortMode } from "../../../shared/librarySort";
 import { deriveRegionLabel, deriveStudioName, deriveTagLabel } from "../utils";
 
@@ -43,6 +44,8 @@ interface UseLibraryOptions {
   isScanning: boolean;
   setActivePage: Dispatch<SetStateAction<AppPage>>;
   actressRegions: Record<string, string>;
+  /** canonical name → other spellings of the same actress. */
+  actressAliases: Record<string, string[]>;
 }
 
 export function useLibrary({
@@ -51,6 +54,7 @@ export function useLibrary({
   isScanning,
   setActivePage,
   actressRegions,
+  actressAliases,
 }: UseLibraryOptions) {
   const [movies, setMovies] = useState<MovieRecord[]>([]);
   const [movieTotalCount, setMovieTotalCount] = useState(0);
@@ -89,6 +93,12 @@ export function useLibrary({
   deferredSearchRef.current = deferredSearch;
   const sortModeRef = useRef(sortMode);
   sortModeRef.current = sortMode;
+  // Seed for the random sort: one shuffle session per selection. The database
+  // derives a stable order from (movie id, seed), so page 2 never repeats
+  // page 1; picking Random again rolls a new seed and a fresh shuffle.
+  const [shuffleSeed, setShuffleSeed] = useState(() => Math.floor(Math.random() * 2 ** 31));
+  const shuffleSeedRef = useRef(shuffleSeed);
+  shuffleSeedRef.current = shuffleSeed;
 
   const libraryRequest = useRef(0);
   const libraryLoading = useRef(false);
@@ -156,6 +166,7 @@ export function useLibrary({
       actressModeFilter === "all"
         ? pool
         : pool.filter((m) => m.libraryMode === actressModeFilter);
+    const aliasIndex = buildActressAliasIndex(actressAliases, actressPhotos);
     type ActressAggregate = {
       name: string;
       count: number;
@@ -165,6 +176,8 @@ export function useLibrary({
       studios: Map<string, number>;
       tags: Map<string, number>;
       regions: Map<string, number>;
+      /** every spelling seen in the cast, so photos and regions still resolve. */
+      names: Set<string>;
     };
     const data = new Map<string, ActressAggregate>();
     function getDominantLabel(values: Map<string, number>): string {
@@ -179,19 +192,30 @@ export function useLibrary({
       return winner;
     }
     for (const movie of filtered) {
-      const actresses = new Map<string, string>();
+      const actresses = new Map<string, { name: string; names: string[] }>();
       for (const rawName of movie.actresses) {
-        const name = rawName.trim().replace(/\s+/g, " ");
-        const key = name.normalize("NFKC").toLowerCase();
+        const cleaned = rawName.trim().replace(/\s+/g, " ");
+        const parsed = parseActressNameVariants(cleaned);
+        const key = normalizeActressNameKey(cleaned);
+        const primaryKey = normalizeActressNameKey(parsed.primary);
         if (!key || /^(?:unknown(?: (?:actress|actor|cast))?|unknow|n\/a|none|uncredited|(?:test )?fixtures?|[-–—])$/.test(key)) continue;
         // Catalog codes and release names can appear in older cast metadata.
         if (/^[a-z]{2,12}[-_]\d{2,8}(?:[-_ .].*)?$/.test(key)) continue;
-        if (!actresses.has(key)) actresses.set(key, name);
+        const canonical = aliasIndex.get(key) ?? aliasIndex.get(primaryKey) ?? parsed.primary;
+        const groupKey = normalizeActressNameKey(canonical);
+        if (!groupKey) continue;
+        const variants = [cleaned, parsed.primary, ...parsed.aliases, canonical].filter(Boolean);
+        const current = actresses.get(groupKey);
+        if (current) {
+          for (const variant of variants) current.names.push(variant);
+        } else {
+          actresses.set(groupKey, { name: canonical.trim().replace(/\s+/g, " "), names: variants });
+        }
       }
-      if (!actresses.size) actresses.set("unknown", "Unknown");
+      if (!actresses.size) actresses.set("unknown", { name: "Unknown", names: ["Unknown"] });
       for (const [key, actress] of actresses) {
         const entry: ActressAggregate = data.get(key) ?? {
-          name: actress,
+          name: actress.name,
           count: 0,
           posterUrl: null,
           movieIds: [],
@@ -199,6 +223,7 @@ export function useLibrary({
           studios: new Map<string, number>(),
           tags: new Map<string, number>(),
           regions: new Map<string, number>(),
+          names: new Set<string>(),
         };
         entry.count += 1;
         entry.movieIds.push(movie.id);
@@ -209,24 +234,40 @@ export function useLibrary({
         entry.tags.set(tag, (entry.tags.get(tag) ?? 0) + 1);
         const region = deriveRegionLabel(movie);
         entry.regions.set(region, (entry.regions.get(region) ?? 0) + 1);
+        for (const variant of actress.names) entry.names.add(variant);
         if (key !== "unknown") {
-          const dedicatedPhoto = actressPhotos[entry.name] ?? actressPhotos[actress];
+          let dedicatedPhoto: string | null = null;
+          for (const variant of entry.names) {
+            if (actressPhotos[variant]) {
+              dedicatedPhoto = actressPhotos[variant];
+              break;
+            }
+          }
           entry.posterUrl = dedicatedPhoto ?? entry.posterUrl ?? movie.posterUrl ?? null;
         }
         data.set(key, entry);
       }
     }
     return Array.from(data.values())
-      .map(info => ({
-        name: info.name,
-        count: info.count,
-        posterUrl: info.posterUrl,
-        movieIds: info.movieIds,
-        modes: Array.from(info.modes) as LibraryMode[],
-        region: info.name === "Unknown" ? "Unknown" : actressRegions[info.name] ?? getDominantLabel(info.regions),
-        studio: getDominantLabel(info.studios),
-        tag: getDominantLabel(info.tags),
-      }))
+      .map(info => {
+        let savedRegion: string | undefined;
+        for (const variant of info.names) {
+          if (actressRegions[variant]) {
+            savedRegion = actressRegions[variant];
+            break;
+          }
+        }
+        return {
+          name: info.name,
+          count: info.count,
+          posterUrl: info.posterUrl,
+          movieIds: info.movieIds,
+          modes: Array.from(info.modes) as LibraryMode[],
+          region: info.name === "Unknown" ? "Unknown" : savedRegion ?? getDominantLabel(info.regions),
+          studio: getDominantLabel(info.studios),
+          tag: getDominantLabel(info.tags),
+        };
+      })
       .sort((a, b) => {
         switch (actressSortMode) {
           case "studio":
@@ -238,7 +279,7 @@ export function useLibrary({
             return b.count - a.count || a.name.localeCompare(b.name);
         }
       });
-  }, [allMoviesPool, movies, actressModeFilter, actressPhotos, actressRegions, gentleUnlocked, actressSortMode]);
+  }, [allMoviesPool, movies, actressModeFilter, actressPhotos, actressRegions, actressAliases, gentleUnlocked, actressSortMode]);
 
   // Reset pagination and refresh when search or gentle-lock status changes
   useEffect(() => {
@@ -285,7 +326,7 @@ export function useLibrary({
     const offset = append ? libraryOffset.current : 0;
     try {
     const [nextMovies, modeCounts] = await Promise.all([
-      desktopApi.listMovies(query, PAGE_SIZE, offset, sortModeRef.current),
+      desktopApi.listMovies(query, PAGE_SIZE, offset, sortModeRef.current, shuffleSeedRef.current),
       append ? Promise.resolve(null) : desktopApi.countMoviesByMode(query),
     ]);
     if (request === libraryRequest.current) libraryOffset.current = offset + nextMovies.length;
@@ -327,7 +368,8 @@ export function useLibrary({
       deferredSearchRef.current,
       movieIds.length,
       0,
-      sortModeRef.current
+      sortModeRef.current,
+      shuffleSeedRef.current
     );
     startTransition(() => {
       setMovies((current) => {
@@ -350,6 +392,14 @@ export function useLibrary({
   function changeSortMode(mode: SortMode): void {
     setSortMode(mode);
     sortModeRef.current = mode;
+    // Re-picking Random starts a new shuffle session: a fresh seed changes
+    // the database's stable (id, seed) ordering, so the user sees a new
+    // arrangement instead of the same one from the previous session.
+    if (mode === "random") {
+      const nextSeed = Math.floor(Math.random() * 2 ** 31);
+      setShuffleSeed(nextSeed);
+      shuffleSeedRef.current = nextSeed;
+    }
     // Sorting happens in the database before LIMIT/OFFSET, so changing the
     // order must reload page 1 — keeping the old page would show an arbitrary
     // slice of the new order.

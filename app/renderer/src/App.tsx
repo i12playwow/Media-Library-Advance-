@@ -22,8 +22,8 @@ import type {
   TitleLanguage,
   UiLanguage,
 } from "../../shared/contracts";
-import { t } from "../../shared/uiStrings";
 import { UiPreferencesContext } from "./hooks/useUiPreferences";
+import { useT } from "./hooks/useT";
 import { AppSidebar } from "./components/AppSidebar";
 import { AppTopBar } from "./components/AppTopBar";
 import { ActressesPage } from "./components/ActressesPage";
@@ -87,7 +87,7 @@ export function App() {
   const [appState, setAppState] = useState<AppShellState | null>(null);
   const [activePage, setActivePage] = useState<AppPage>("home");
   const [statusMessage, setStatusMessage] = useState("Preparing local library...");
-  const [processingQueue, setProcessingQueue] = useState<import("../../shared/contracts").MediaProcessingQueueState>({ jobs: [], running: false });
+  const [processingQueue, setProcessingQueue] = useState<import("../../shared/contracts").MediaProcessingQueueState>({ jobs: [], running: false, paused: true });
   const completedProcessingJobsRef = useRef<Set<string>>(new Set());
   useEffect(() => {
     if (!desktopApi?.processingGetState) return;
@@ -132,6 +132,7 @@ export function App() {
   } | null>(null);
   const [isRefreshingActressPhotos, setIsRefreshingActressPhotos] = useState(false);
   const [actressRegions, setActressRegions] = useState<Record<string, string>>({});
+  const [actressAliases, setActressAliases] = useState<Record<string, string[]>>({});
   const [selectedActressRegionDraft, setSelectedActressRegionDraft] = useState("");
 
 
@@ -196,6 +197,7 @@ export function App() {
     isScanning,
     setActivePage,
     actressRegions,
+    actressAliases,
   });
 
   const [selectedActressPhotos, setSelectedActressPhotos] = useState<string[]>([]);
@@ -254,10 +256,13 @@ export function App() {
   refreshMoviesRef.current = () => void refreshMovies();
 
   useEffect(() => {
-    if (!desktopApi || (activePage !== "actresses" && activePage !== "player") || isScanning) return;
+    if (!desktopApi || (!BROWSE_PAGES.includes(activePage) && activePage !== "player") || isScanning) return;
     let active = true;
     void desktopApi.listAllMovies().then(records => {
       if (active) setAllMoviesPool(records);
+    }).catch(() => {});
+    void desktopApi.getActressAliases?.().then(records => {
+      if (active) setActressAliases(records);
     }).catch(() => {});
     return () => { active = false; };
   }, [desktopApi, activePage, appState?.gentleUnlocked, isScanning]);
@@ -488,6 +493,7 @@ export function App() {
     refreshPostersOnly,
     setMovies,
     setActressPhotos,
+    setActressAliases,
     setAllMoviesPool,
     setStatusMessage,
     setSubtitleScanRunning,
@@ -773,6 +779,10 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }), [appState?.titleLanguage, appState?.uiLanguage, desktopApi]);
 
+  // Sidebar page names follow the interface language. Declared above the early
+  // returns so the hook order is stable across renders.
+  const tr = useT();
+
   if (!desktopApi) {
     return (
       <div className="loading-shell">
@@ -819,9 +829,8 @@ export function App() {
   // Sidebar page names follow the interface language.
   const localizedPages = pages.map((page) => ({
     ...page,
-    label: t(`nav.${page.id}`, appState.uiLanguage)
+    label: tr(`nav.${page.id}`)
   }));
-
   // The player element is mounted exactly once — either as the full page
   // (activePage === "player") or inside the floating popup below. Rendering
   // it in two places would duplicate the <video> element and its refs.
@@ -951,7 +960,7 @@ export function App() {
 
         <PageSlot active={activePage === "home"} name="home">
           <HomePage
-            movies={movies}
+            movieTotalCount={movieTotalCount}
             appState={appState}
             lastScanSummary={lastScanSummary}
             processingQueue={processingQueue}
@@ -1265,6 +1274,7 @@ export function App() {
             void handleMoveOne(contextMenu.movie.id, target);
             setContextMenu(null);
           }}
+          onMoveToFolder={() => { void moveIdsToFolder([contextMenu.movie.id]); setContextMenu(null); }}
           onToggleSelect={() => { toggleSelected(contextMenu.movie.id); setContextMenu(null); }}
           onRemoveLibrary={() => void removeMovies([contextMenu.movie.id], "library")}
           onTrashFile={() => void removeMovies([contextMenu.movie.id], "trash")}

@@ -749,8 +749,15 @@ const preloadCode = stripLineComments(preloadSource);
 const HANDLER_SERVICES = ["deviceShare.cjs"] as const;
 
 /** ipcMain.handle( — literal "prefix:name", in either quote style. */
-const IPC_HANDLE_OPEN_RE = /ipcMain\.handle\(/g;
-const IPC_HANDLE_LIT_RE = /ipcMain\.handle\(\s*["']([a-zA-Z0-9-]+:[a-zA-Z0-9-]+)["']/g;
+// The `!channel` exclusion skips the single call INSIDE the guardedHandle
+// wrapper (its channel is the function parameter, audited at every call
+// site via the guardedHandle literal below); any other dynamic channel
+// call still fails the conservation check.
+const IPC_HANDLE_OPEN_RE = /\b(?:guardedHandle|ipcMain\.handle)\(\s*(?!channel\b)/g;
+// `guardedHandle` is the security wrapper around ipcMain.handle; it still
+// carries the literal channel name at every call site, so the lint keeps
+// seeing the full IPC surface through it.
+const IPC_HANDLE_LIT_RE = /\b(?:ipcMain\.handle|guardedHandle)\(\s*["']([a-zA-Z0-9-]+:[a-zA-Z0-9-]+)["']/g;
 
 /** Every channel main.ts (and the services above) actually handles. */
 function handledChannels(): string[] {
@@ -914,6 +921,26 @@ const SEARCH_WRITE_PATHS: Array<{ method: string; fragments: string[]; exact: st
     ],
   },
   {
+    // Startup reconciliation: re-stats missing sources via
+    // sweepMissingMovies (registered above) and runs the one-time inline
+    // poster migration. The private migrateInlinePosters folds into this
+    // unit, so its UPDATE and literals are pinned here.
+    method: "reconcileMissingFlagNow",
+    fragments: ["UPDATE movies SET poster_url = ?, poster_source = ? WHERE id = ?"],
+    exact: [
+      "UPDATE movies SET poster_url = ?, poster_source = ? WHERE id = ?",
+      "SELECT id, source_path, folder_path, poster_url, poster_source FROM movies WHERE poster_url LIKE 'data:%'",
+      "poster_inline_migration_v1",
+      "poster_inline_migration_v1",
+      // One for the source check, one for the reassignment it writes back.
+      "local",
+      "local",
+      "none",
+      "mla-media:",
+      "${stem}.poster.jpg",
+    ],
+  },
+  {
     method: "updateMovieVideoId",
     fragments: ["UPDATE movies SET video_id = ?, updated_at = ? WHERE id = ?"],
     exact: ["UPDATE movies SET video_id = ?, updated_at = ? WHERE id = ?"],
@@ -1071,6 +1098,7 @@ const SEARCH_READ_PATHS: Array<{ method: string; fragments: string[]; exact: str
       "SELECT * FROM movies",
       "string",
       "data:",
+      "mla-media:",
       "none",
       "scan_history",
       "scan_import_fingerprints_v1",
@@ -1111,10 +1139,13 @@ const SEARCH_READ_PATHS: Array<{ method: string; fragments: string[]; exact: str
     ],
     exact: [
       "source_missing = 0",
-      "normal", "gentle", "library_mode = 'normal'", "library_mode = 'gentle'",
+      "normal", "gentle",       "library_mode = 'normal'", "library_mode = 'gentle'",
+      "",
       "",
       "library_mode = 'normal'",
       "SELECT * FROM movies",
+      // Random sort binds its seed as an ORDER BY parameter.
+      "random",
       "AND",
       "ORDER BY ${movieOrderBy(options?.sortMode)}",
       "LIMIT ? OFFSET ?",
@@ -1166,6 +1197,11 @@ const SEARCH_READ_PATHS: Array<{ method: string; fragments: string[]; exact: str
     method: "getMovie",
     fragments: ["SELECT * FROM movies WHERE id = ?"],
     exact: ["SELECT * FROM movies WHERE id = ?"],
+  },
+  {
+    method: "getMovieTitle",
+    fragments: ["SELECT title FROM movies WHERE id = ?"],
+    exact: ["SELECT title FROM movies WHERE id = ?"],
   },
   {
     method: "deleteMovie",
@@ -1226,6 +1262,27 @@ const SEARCH_READ_PATHS: Array<{ method: string; fragments: string[]; exact: str
       "SELECT * FROM movies",
       "UPDATE movies SET source_missing = ? WHERE id = ?",
       "number", "number", "object", "string",
+    ],
+  },
+  {
+    // Read side of the startup reconciliation: the folded private
+    // migrateInlinePosters scans for inline base64 posters before rewriting
+    // them to mla-media file URLs (write-path table above).
+    method: "reconcileMissingFlagNow",
+    fragments: [
+      "SELECT id, source_path, folder_path, poster_url, poster_source FROM movies WHERE poster_url LIKE 'data:%'",
+    ],
+    exact: [
+      "SELECT id, source_path, folder_path, poster_url, poster_source FROM movies WHERE poster_url LIKE 'data:%'",
+      "UPDATE movies SET poster_url = ?, poster_source = ? WHERE id = ?",
+      "poster_inline_migration_v1",
+      "poster_inline_migration_v1",
+      // One for the source check, one for the reassignment it writes back.
+      "local",
+      "local",
+      "none",
+      "mla-media:",
+      "${stem}.poster.jpg",
     ],
   },
   {

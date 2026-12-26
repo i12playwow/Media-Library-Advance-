@@ -1,6 +1,5 @@
 import type { ScanProgress } from "../../../shared/contracts";
-import { t } from "../../../shared/uiStrings";
-import { useUiPreferences } from "../hooks/useUiPreferences";
+import { useT } from "../hooks/useT";
 
 interface ScanToastProps {
   scanProgress: ScanProgress;
@@ -19,14 +18,7 @@ export function ScanToast({
   onCancel,
   onDismiss,
 }: ScanToastProps) {
-  const { uiLanguage } = useUiPreferences();
-  const tr = (key: string, values?: Record<string, string | number>) => {
-    let value = t(key, uiLanguage);
-    for (const [name, replacement] of Object.entries(values ?? {})) {
-      value = value.replaceAll(`{${name}}`, String(replacement));
-    }
-    return value;
-  };
+    const tr = useT();
   const systemScanActive = isScanning && scanProgress.message?.startsWith("Whole-system scan:");
   return (
     <div className={`scan-toast${isScanning ? " active" : " done"}`}>

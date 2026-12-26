@@ -74,6 +74,8 @@ describe("real-world release naming", () => {
     expect(extractVideoId("Amelie.2001.1080p.BluRay.x264-GROUP")).toBeNull();
     expect(extractVideoId("Intouchables 2011 FRENCH 720p WEB-DL")).toBeNull();
     expect(extractVideoId("Das Boot 1981 1080p BluRay x264")).toBeNull();
+    expect(extractVideoId("Amelie (2001)")).toBeNull();
+    expect(extractVideoId("Le.Fabuleux.Destin.dAmelie.Poulain.(2001)")).toBeNull();
   });
 
   it("does not turn a number in a European title into a movie code", () => {

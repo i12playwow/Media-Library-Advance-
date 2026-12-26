@@ -86,7 +86,7 @@ declare global {
       pickScanFolder: (options: ScanAutomationOptions) => Promise<ScanSummary>;
       getLibraryViewMode: () => "all" | "normal" | "gentle";
       setLibraryViewMode: (mode: "normal" | "gentle") => void;
-      listMovies: (query?: string, limit?: number, offset?: number, sortMode?: SortMode) => Promise<MovieRecord[]>;
+      listMovies: (query?: string, limit?: number, offset?: number, sortMode?: SortMode, shuffleSeed?: number) => Promise<MovieRecord[]>;
       countMovies: (query?: string) => Promise<number>;
       countMoviesByMode: (query?: string) => Promise<MovieModeCounts>;
       linkActressMovies: (name: string, ids: string[]) => Promise<{ name: string; updated: string[]; failed: Array<{ id: string; error: string }> }>;
@@ -122,6 +122,7 @@ declare global {
       toggleGentle: () => Promise<AppShellState>;
       getActressPhotos: () => Promise<Record<string, string>>;
       getActressRegions: () => Promise<Record<string, string>>;
+      getActressAliases: () => Promise<Record<string, string[]>>;
       getActressRegion: (name: string) => Promise<string | null>;
       refreshActressPhotos: () => Promise<Record<string, string>>;
       actressSetPhoto: (name: string) => Promise<Record<string, string>>;
@@ -183,6 +184,7 @@ declare global {
       processingRetryJob: (jobId: string) => Promise<MediaProcessingQueueState>;
       processingRemoveJob: (jobId: string) => Promise<MediaProcessingQueueState>;
       processingClearFinished: () => Promise<MediaProcessingQueueState>;
+      processingSetPaused: (paused: boolean) => Promise<MediaProcessingQueueState>;
       onProcessingChanged: (handler: (state: MediaProcessingQueueState) => void) => () => void;
     };
   }

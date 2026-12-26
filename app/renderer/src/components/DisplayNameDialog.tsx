@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { MovieRecord } from "../../../shared/contracts";
-import { t } from "../../../shared/uiStrings";
-import { useUiPreferences } from "../hooks/useUiPreferences";
+import { useT } from "../hooks/useT";
 
 interface DisplayNameDialogProps {
   movie: MovieRecord;
@@ -12,8 +11,7 @@ interface DisplayNameDialogProps {
 export function DisplayNameDialog({ movie, onClose, onSave }: DisplayNameDialogProps) {
   const [draft, setDraft] = useState(movie.displayName ?? movie.title);
   const inputRef = useRef<HTMLInputElement>(null);
-  const { uiLanguage } = useUiPreferences();
-  const tr = (key: string) => t(key, uiLanguage);
+  const tr = useT();
 
   useEffect(() => {
     inputRef.current?.focus();

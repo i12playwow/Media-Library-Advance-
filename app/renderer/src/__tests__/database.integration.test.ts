@@ -3,6 +3,7 @@ import Database from "better-sqlite3";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
 import { DatabaseClient } from "../../../database/database";
 import { scanLibraries } from "../../../services/libraryScanner";
@@ -172,7 +173,7 @@ describe("DatabaseClient integration", () => {
     }
   });
 
-  it("scan with moveRename: false imports video + matched subtitle fully in place", async () => {
+  it("scan with fileAction: inplace imports video + matched subtitle fully in place", async () => {
     const { dbPath, cleanup } = await createTempDatabase();
     const client = new DatabaseClient(dbPath);
     const mediaDir = await fs.mkdtemp(path.join(os.tmpdir(), "mla-plus-inplace-"));
@@ -200,7 +201,7 @@ describe("DatabaseClient integration", () => {
         {
           mode: "normal",
           scanOptions: {
-            moveRename: false,
+            fileAction: "inplace",
             autoConvertToMp4: false,
             resolveLongPath: true,
             importOnlyCompleteVideos: false,
@@ -228,6 +229,109 @@ describe("DatabaseClient integration", () => {
       expect(movies[0].subtitles.map((subtitle) => subtitle.path)).toEqual([
         subtitlePath
       ]);
+    } finally {
+      client.close();
+      await cleanup();
+      await fs.rm(mediaDir, { recursive: true, force: true });
+    }
+  });
+
+  it("random sort keeps one stable shuffle across pages and reshuffles per seed", async () => {
+    const { dbPath, cleanup } = await createTempDatabase();
+    const client = new DatabaseClient(dbPath);
+
+    try {
+      // Seed enough rows that pages of 5 cannot overlap when the shuffle is
+      // stable: 20 rows over 4 pages must partition exactly.
+      for (let i = 0; i < 20; i++) {
+        client.upsertMovie({
+          id: client.createMovieId(`C:/lib/movie-${String(i).padStart(2, "0")}.mp4`),
+          title: `Movie ${String(i).padStart(2, "0")}`,
+          year: null,
+          videoId: null,
+          sourcePath: `C:/lib/movie-${String(i).padStart(2, "0")}.mp4`,
+          folderPath: "C:/lib",
+          libraryMode: "normal",
+          resolution: "Unknown",
+          posterUrl: null,
+          posterSource: "none",
+          actresses: [],
+          keywords: []
+        });
+      }
+
+      const page = (seed: number, offset: number): string[] =>
+        client
+          .listMovies({ includeGentle: true, sortMode: "random", shuffleSeed: seed, limit: 5, offset })
+          .map((m) => m.id);
+
+      // One seed: pages partition the library — no repeats, no gaps.
+      const seen = new Set<string>();
+      for (let offset = 0; offset < 20; offset += 5) {
+        for (const id of page(1234, offset)) {
+          expect(seen.has(id), `row repeated across pages: ${id}`).toBe(false);
+          seen.add(id);
+        }
+      }
+      expect(seen.size).toBe(20);
+
+      // Same seed again: the same stable order (that is what makes page 2
+      // safe to fetch after page 1).
+      expect(page(1234, 0)).toEqual(page(1234, 0));
+
+      // A different seed produces a different arrangement of page 1.
+      expect(page(1234, 0)).not.toEqual(page(5678, 0));
+    } finally {
+      client.close();
+      await cleanup();
+    }
+  });
+
+  it("migrates inline base64 posters to mla-media file URLs once", async () => {
+    const { dbPath, cleanup } = await createTempDatabase();
+    const mediaDir = await fs.mkdtemp(path.join(os.tmpdir(), "mla-plus-posters-"));
+    // Clients are opened one at a time: Windows keeps the WAL sidecar locked
+    // while two connections overlap, which turns cleanup into an EBUSY race.
+    let client = new DatabaseClient(dbPath);
+
+    try {
+      const videoPath = path.join(mediaDir, "ABC-100 Movie.mp4");
+      const posterPath = path.join(mediaDir, "ABC-100 Movie.poster.jpg");
+      await fs.writeFile(videoPath, "x");
+      await fs.writeFile(posterPath, "jpeg-bytes");
+
+      client.upsertMovie({
+        id: client.createMovieId(videoPath),
+        title: "ABC-100 Movie",
+        year: null,
+        videoId: null,
+        sourcePath: videoPath,
+        folderPath: mediaDir,
+        libraryMode: "normal",
+        resolution: "Unknown",
+        posterUrl: "data:image/jpeg;base64,AAAA",
+        posterSource: "local",
+        actresses: [],
+        keywords: []
+      });
+      expect(client.listMovies({ includeGentle: true })[0].posterUrl).toBe(
+        "data:image/jpeg;base64,AAAA"
+      );
+      client.close();
+
+      // The constructor already marked the one-time migration as done (this
+      // row did not exist yet at that point). Clear the flag so reopening
+      // mirrors a real upgrade: an existing database full of inline posters.
+      const raw = new Database(dbPath);
+      raw.prepare("DELETE FROM settings WHERE key = ?").run("poster_inline_migration_v1");
+      raw.close();
+
+      // The migration runs in the constructor, so reopening the same file
+      // rewrites the inline payload to the sidecar file's media URL.
+      client = new DatabaseClient(dbPath);
+      const migrated = client.listMovies({ includeGentle: true })[0];
+      expect(migrated.posterUrl).toBe(pathToFileURL(posterPath).href.replace(/^file:/, "mla-media:"));
+      expect(migrated.posterSource).toBe("local");
     } finally {
       client.close();
       await cleanup();

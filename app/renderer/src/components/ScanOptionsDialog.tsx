@@ -1,4 +1,4 @@
-import type { LibraryMode, OrganizationSettings, ScanAutomationOptions } from "../../../shared/contracts";
+import type { LibraryMode, OrganizationSettings, ScanAutomationOptions, ScanFileAction } from "../../../shared/contracts";
 import { useUiPreferences } from "../hooks/useUiPreferences";
 
 const scanDialogZh: Record<string, string> = {
@@ -9,8 +9,12 @@ const scanDialogZh: Record<string, string> = {
   "Whole system": "整个系统", "Saved folders": "已保存的文件夹", "New folder": "新文件夹", Normal: "普通", Gentle: "温和",
   "Scan source": "扫描来源", "Whole system — connected drives, no moving": "整个系统 — 扫描已连接的磁盘，不移动文件", "Scan saved library folders": "扫描已保存的媒体库文件夹", "Choose a new folder": "选择新文件夹",
   "Library folder destination": "媒体库目标文件夹", "Original video locations — no destination folder needed": "视频原始位置 — 无需目标文件夹", "Not set. Imported files stay under the scanned root unless organization options move them.": "尚未设置。除非整理选项移动文件，否则导入的文件会保留在扫描根目录下。", "Set a library path in Settings ": "请在设置中设置媒体库路径 ", "Library storage": "媒体库存储",
-  "File handling": "文件处理", "Use your filename template to rename videos and matching sidecars in their current folders.": "使用文件名模板，在当前文件夹中重命名视频及匹配的附属文件。", "Videos and matched subtitles will be moved into your library folder structure.": "视频及匹配的字幕将移动到媒体库文件夹结构中。", "Videos and local subtitles stay at their original paths. Optional MP4 conversion creates a new file and keeps the original. No renaming or poster sidecars. Duplicate cleanup runs only if you select it below. Optional subtitle downloads add a new file beside the video.": "视频和本地字幕保留在原路径。可选的 MP4 转换会生成新文件并保留原文件。不重命名或添加海报附属文件。只有在下方选择后才会清理重复文件。可选下载的字幕会作为新文件放在视频旁边。",
-  "Scan options": "扫描选项", "Import in place — keep files in their original folders": "原位导入 — 文件保留在原文件夹", "Rename only — keep files in their current folders": "仅重命名 — 文件保留在当前文件夹", "Move and rename files into library folders": "将文件移动并重命名到媒体库文件夹",
+  "File handling": "文件处理", "Import in place — keep files in their original folders": "原位导入 — 文件保留在原文件夹", "Rename only — keep files in their current folders": "仅重命名 — 文件保留在当前文件夹", "Move and rename files into library folders": "将文件移动并重命名到媒体库文件夹", "Move to library folder — keep original filename": "移动到媒体库文件夹 — 保留原始文件名",
+  "Import in place: files stay where they are, no renaming, no moving.": "原位导入：文件保留在原位置，不重命名、不移动。",
+  "Rename only: rename videos and sidecars in their current folder using your filename template.": "仅重命名：使用文件名模板在当前文件夹中重命名视频及附属文件。",
+  "Move: move files into your library folder structure, keep original filenames.": "移动：将文件移动到媒体库文件夹结构中，保留原始文件名。",
+  "Move and rename: move files into library folders and rename using your templates.": "移动并重命名：将文件移动到媒体库文件夹并使用模板重命名。",
+  "Scan options": "扫描选项",
   "JAV-only scan — skip files without a recognizable movie code (e.g. ABC-123, FC2-PPV-123456) or European movie release name (e.g. Movie.Name.2011.1080p.BluRay)": "仅扫描 JAV — 跳过没有可识别番号（例如 ABC-123、FC2-PPV-123456）或欧洲电影发布名（例如 Movie.Name.2011.1080p.BluRay）的文件", "Skip portrait videos — vertical videos are not added to the library": "跳过竖屏视频 — 竖屏视频不会加入媒体库", "Auto-rename using metadata — use online title (JAVDatabase, JavDB, IMDb, TMDB) for file and folder names": "根据元数据自动重命名 — 使用在线标题（JAVDatabase、JavDB、IMDb、TMDB）作为文件和文件夹名称",
   "Skip unfinished or damaged videos (checks file stability and video data)": "跳过未完成或损坏的视频（检查文件稳定性和视频数据）", "Prefer better quality": "优先选择更高画质", "Auto-resolve duplicate videos — keep highest resolution in library; keep all files on disk": "自动处理重复视频 — 媒体库中保留最高分辨率版本；磁盘上的所有文件均保留", "Auto-resolve duplicates and keep the best file (deletes lower-quality duplicates)": "自动处理重复项并保留最佳文件（删除较低画质的重复文件）", "Scan all subfolders": "扫描所有子文件夹", "Resolve long file paths for new MP4 and subtitle files (keep originals unchanged)": "为新建的 MP4 和字幕文件解决路径过长问题（原文件保持不变）", "Resolve long file paths (applies when moving or renaming)": "解决文件路径过长问题（移动或重命名时生效）", "Convert to MP4 — keep original file": "转换为 MP4 — 保留原文件", "Auto-match local subtitle files": "自动匹配本地字幕文件", "Download from SubtitleCat when no local subtitle matches": "没有匹配的本地字幕时从 SubtitleCat 下载", "Preferred SubtitleCat language": "SubtitleCat 首选语言",
   "Chinese Simplified": "简体中文", "Chinese Traditional": "繁体中文", Chinese: "中文", English: "英语", Japanese: "日语", Korean: "韩语", French: "法语", Spanish: "西班牙语", German: "德语", Portuguese: "葡萄牙语", Thai: "泰语", Vietnamese: "越南语", Indonesian: "印度尼西亚语", Arabic: "阿拉伯语", Russian: "俄语", Italian: "意大利语",
@@ -41,11 +45,21 @@ export function ScanOptionsDialog({
   const { uiLanguage } = useUiPreferences();
   const text = (value: string) => uiLanguage === "zh" ? scanDialogZh[value] ?? value : value;
   const systemScan = scanSourceMode === "system";
-  const renameOnly = !systemScan && scanOptionsDraft.renameOnly === true;
+  const fileAction = scanOptionsDraft.fileAction;
+  const isRename = fileAction === "rename";
+  const isInplace = fileAction === "inplace";
+  const isMove = fileAction === "move" || fileAction === "move-rename";
   const libraryPath = systemScan ? text("Original locations on connected drives") :
     pendingScanMode === "normal"
       ? organizationDraft.normalLibraryPath
       : organizationDraft.gentleLibraryPath;
+
+  const actionDescriptions: Record<ScanFileAction, string> = {
+    inplace: text("Import in place: files stay where they are, no renaming, no moving."),
+    rename: text("Rename only: rename videos and sidecars in their current folder using your filename template."),
+    move: text("Move: move files into your library folder structure, keep original filenames."),
+    "move-rename": text("Move and rename: move files into library folders and rename using your templates."),
+  };
 
   return (
     <div className="modal-backdrop">
@@ -74,9 +88,7 @@ export function ScanOptionsDialog({
             <label className="toggle-field">
               <input checked={scanSourceMode === "system"} type="radio" name="scan-source" onChange={() => {
                 onChangeScanSource("system");
-                onChangeScanOption("moveRename", false);
-                onChangeScanOption("renameOnly", false);
-                onChangeScanOption("copyToLibrary", false);
+                onChangeScanOption("fileAction", "inplace");
                 onChangeScanOption("autoResolveDuplicates", false);
                 onChangeScanOption("autoConvertToMp4", false);
                 onChangeScanOption("autoDownloadSubtitleFromSubtitleCat", false);
@@ -113,7 +125,7 @@ export function ScanOptionsDialog({
         <div className="scan-section">
           <p className="scan-section-label">{text("Library folder destination")}</p>
           <div className="scan-library-path">
-            {!scanOptionsDraft.moveRename ? (
+            {!isMove ? (
               <span>{text("Original video locations — no destination folder needed")}</span>
             ) : libraryPath || (
               <span className="muted-inline">
@@ -122,7 +134,7 @@ export function ScanOptionsDialog({
                 <small>{text("Set a library path in Settings ")}{">"} {text("Library storage")}</small>
               </span>
             )}
-            {scanOptionsDraft.moveRename && libraryPath && (
+            {isMove && libraryPath && (
               <span className="path-chip">{libraryPath}</span>
             )}
           </div>
@@ -132,9 +144,7 @@ export function ScanOptionsDialog({
         <div className="scan-section">
           <p className="scan-section-label">{text("File handling")}</p>
           <p className="subtle" style={{ margin: "0.25rem 0 0" }}>
-            {text(renameOnly ? "Use your filename template to rename videos and matching sidecars in their current folders." : scanOptionsDraft.moveRename
-              ? "Videos and matched subtitles will be moved into your library folder structure."
-              : "Videos and local subtitles stay at their original paths. Optional MP4 conversion creates a new file and keeps the original. No renaming or poster sidecars. Duplicate cleanup runs only if you select it below. Optional subtitle downloads add a new file beside the video.")}
+            {actionDescriptions[fileAction]}
           </p>
         </div>
 
@@ -145,8 +155,8 @@ export function ScanOptionsDialog({
             <label className="toggle-field">
               <input
                 disabled={systemScan}
-                checked={!renameOnly && !scanOptionsDraft.moveRename}
-                onChange={() => { onChangeScanOption("renameOnly", false); onChangeScanOption("moveRename", false); }}
+                checked={!systemScan && isInplace}
+                onChange={() => onChangeScanOption("fileAction", "inplace")}
                 type="radio"
                 name="import-placement"
               />
@@ -155,15 +165,25 @@ export function ScanOptionsDialog({
               </span>
             </label>
             <label className="toggle-field">
-              <input disabled={systemScan} checked={renameOnly} type="radio" name="import-placement"
-                onChange={() => { onChangeScanOption("moveRename", false); onChangeScanOption("renameOnly", true); }} />
+              <input disabled={systemScan} checked={!systemScan && isRename} type="radio" name="import-placement"
+                onChange={() => onChangeScanOption("fileAction", "rename")} />
               <span>{text("Rename only — keep files in their current folders")}</span>
             </label>
             <label className="toggle-field">
               <input
                 disabled={systemScan}
-                checked={scanOptionsDraft.moveRename}
-                onChange={() => { onChangeScanOption("renameOnly", false); onChangeScanOption("moveRename", true); }}
+                checked={!systemScan && fileAction === "move"}
+                onChange={() => onChangeScanOption("fileAction", "move")}
+                type="radio"
+                name="import-placement"
+              />
+              <span>{text("Move to library folder — keep original filename")}</span>
+            </label>
+            <label className="toggle-field">
+              <input
+                disabled={systemScan}
+                checked={!systemScan && fileAction === "move-rename"}
+                onChange={() => onChangeScanOption("fileAction", "move-rename")}
                 type="radio"
                 name="import-placement"
               />
@@ -187,8 +207,8 @@ export function ScanOptionsDialog({
             </label>
             <label className="toggle-field">
               <input
-                disabled={systemScan || renameOnly || !scanOptionsDraft.moveRename}
-                checked={!systemScan && !renameOnly && scanOptionsDraft.moveRename && scanOptionsDraft.autoMetadataRename !== false}
+                disabled={systemScan || !isMove || fileAction !== "move-rename"}
+                checked={!systemScan && fileAction === "move-rename" && scanOptionsDraft.autoMetadataRename !== false}
                 onChange={(e) => onChangeScanOption("autoMetadataRename", e.target.checked)}
                 type="checkbox"
               />
@@ -204,8 +224,8 @@ export function ScanOptionsDialog({
             </label>
             <label className="toggle-field">
               <input
-                disabled={systemScan || renameOnly}
-                checked={!renameOnly && scanOptionsDraft.importBetterQuality}
+                disabled={systemScan || isRename}
+                checked={!isRename && scanOptionsDraft.importBetterQuality}
                 onChange={(e) => onChangeScanOption("importBetterQuality", e.target.checked)}
                 type="checkbox"
               />
@@ -213,8 +233,8 @@ export function ScanOptionsDialog({
             </label>
             <label className="toggle-field">
               <input
-                disabled={renameOnly}
-                checked={!renameOnly && scanOptionsDraft.autoResolveDuplicates}
+                disabled={isRename}
+                checked={!isRename && scanOptionsDraft.autoResolveDuplicates}
                 onChange={(e) => onChangeScanOption("autoResolveDuplicates", e.target.checked)}
                 type="checkbox"
               />
@@ -239,8 +259,8 @@ export function ScanOptionsDialog({
             </label>
             <label className="toggle-field">
               <input
-                disabled={renameOnly}
-                checked={!renameOnly && scanOptionsDraft.autoConvertToMp4}
+                disabled={isRename}
+                checked={!isRename && scanOptionsDraft.autoConvertToMp4}
                 onChange={(e) => onChangeScanOption("autoConvertToMp4", e.target.checked)}
                 type="checkbox"
               />
@@ -248,8 +268,8 @@ export function ScanOptionsDialog({
             </label>
             <label className="toggle-field">
               <input
-                disabled={systemScan || renameOnly}
-                checked={renameOnly || scanOptionsDraft.autoMatchSubtitle}
+                disabled={systemScan || isRename}
+                checked={isRename || scanOptionsDraft.autoMatchSubtitle}
                 onChange={(e) => onChangeScanOption("autoMatchSubtitle", e.target.checked)}
                 type="checkbox"
               />
@@ -257,8 +277,8 @@ export function ScanOptionsDialog({
             </label>
             <label className="toggle-field">
               <input
-                disabled={renameOnly}
-                checked={!renameOnly && scanOptionsDraft.autoDownloadSubtitleFromSubtitleCat}
+                disabled={isRename}
+                checked={!isRename && scanOptionsDraft.autoDownloadSubtitleFromSubtitleCat}
                 onChange={(e) =>
                   onChangeScanOption("autoDownloadSubtitleFromSubtitleCat", e.target.checked)
                 }
@@ -273,7 +293,7 @@ export function ScanOptionsDialog({
                 onChange={(e) =>
                   onChangeScanOption("preferredSubtitleLanguage", e.target.value as ScanAutomationOptions["preferredSubtitleLanguage"])
                 }
-                disabled={renameOnly || !scanOptionsDraft.autoDownloadSubtitleFromSubtitleCat}
+                disabled={isRename || !scanOptionsDraft.autoDownloadSubtitleFromSubtitleCat}
               >
                 <option value="zh-hans">{text("Chinese Simplified")}</option>
                 <option value="zh-hant">{text("Chinese Traditional")}</option>
