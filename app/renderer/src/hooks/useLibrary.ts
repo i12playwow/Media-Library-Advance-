@@ -289,13 +289,12 @@ export function useLibrary({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [desktopApi, gentleUnlocked, deferredSearch]);
 
-  // Poster warmup: back-fill posters for movies that are missing one
-  useEffect(() => {
-    if (!desktopApi || isScanning) return;
-    const all = moviesRef.current;
-    if (all.length === 0) return;
-
-    const missingPosterIds = all
+  // Poster warmup: back-fill posters for movies that are missing one.
+  // Runs after each list refresh/append instead of in a mount-only effect,
+  // because the first render happens before the library rows arrive.
+  function warmupMissingPosters(nextMovies: MovieRecord[]): void {
+    if (!desktopApi || isScanningRef.current) return;
+    const missingPosterIds = nextMovies
       .filter((movie) => !movie.posterUrl && !posterWarmupRef.current.has(movie.id))
       .map((movie) => movie.id);
 
@@ -313,8 +312,7 @@ export function useLibrary({
         }
       })
       .catch(() => undefined);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [desktopApi, isScanning]);
+  }
 
   async function refreshMovies(query?: string, append = false): Promise<void> {
     if (!desktopApi) return;
@@ -330,6 +328,8 @@ export function useLibrary({
       append ? Promise.resolve(null) : desktopApi.countMoviesByMode(query),
     ]);
     if (request === libraryRequest.current) libraryOffset.current = offset + nextMovies.length;
+
+    warmupMissingPosters(nextMovies);
 
     startTransition(() => {
       setMovies((prev) => distinctPosterMovies(append ? [...prev, ...nextMovies] : nextMovies, false));

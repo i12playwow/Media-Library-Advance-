@@ -527,6 +527,7 @@ export function App() {
     duplicateSelections,
     setDuplicateGroups,
     setStatusMessage,
+    refreshMovies: () => refreshMovies(deferredSearch),
   });
 
   // Batch toolbar actions share one post-step: look for duplicate rows the
@@ -538,7 +539,7 @@ export function App() {
     if (result.failed.length) {
       setStatusMessage(`${result.failed.length} duplicate(s) could not be resolved: ${result.failed[0].error}`);
     }
-    return result.groups;
+    return result.deleted;
   }
 
   async function handleBatchRelink(ids: string[]): Promise<void> {

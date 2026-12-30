@@ -43,7 +43,7 @@ async function scanWholeSystem(database, { roots, resolveLongPath = true, autoDo
   async function downloadCaptions(id, file) { if (downloadMissingSubtitle && !cancelToken.cancelled) { report("processing", null, file, true); const result = await downloadMissingSubtitle(id, mode); if (subtitleSearchLogs.length < 500) subtitleSearchLogs.push(file + ": " + result); } }
   const errors = [], seen = new Set(), preferred = new Map();
   let duplicatesResolved = 0, skippedUnrecognized = 0;
-  function duplicateKey(file) { return path.basename(file, path.extname(file)).toLowerCase().replace(/\b(2160|1080|720|480)p\b|\b4k\b/g, " ").replace(/[._]+/g, " ").replace(/\s+/g, " ").trim(); }
+  function duplicateKey(file) { return path.basename(file, path.extname(file)).toLowerCase().replace(/\(\s*\d+\s*\)/g, " ").replace(/\b(2160|1080|720|480)p\b|\b4k\b/g, " ").replace(/[._]+/g, " ").replace(/\s+/g, " ").trim(); }
   function quality(file) { return Number(file.match(/\b(2160|1080|720|480)p\b/i)?.[1] || (/\b4k\b/i.test(file) ? 2160 : 0)); }
   const scannedRoots = { normal: mode === 'normal' ? scanRoots : [], gentle: mode === 'gentle' ? scanRoots : [] };
   function report(stage, root, file, force = false) {

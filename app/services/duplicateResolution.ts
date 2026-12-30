@@ -44,6 +44,7 @@ export interface DuplicateResolutionResult {
 interface DuplicateResolutionMovie {
   libraryMode: "normal" | "gentle";
   sourcePath: string;
+  videoId?: string | null;
 }
 
 interface DuplicateResolutionDatabase {
@@ -148,10 +149,33 @@ function identityTitle(filePath: string): string | null {
  * prove identity, fall back to the title, and only when both titles are
  * meaningful. Anything unprovable is refused, never allowed.
  */
-function assertSameWork(keepPath: string, candidate: string, keepVideoId: string | null): void {
+function storedVideoId(movie: DuplicateResolutionMovie | null): string | null {
+  const raw = movie?.videoId?.trim();
+  if (!raw) return null;
+  return extractVideoId(raw);
+}
+
+function assertSameWork(
+  keepPath: string,
+  candidate: string,
+  keepVideoId: string | null,
+  keepStoredVideoId: string | null,
+  candidateStoredVideoId: string | null
+): void {
   const candidateVideoId = videoIdOf(candidate);
   if (keepVideoId && candidateVideoId) {
     if (keepVideoId !== candidateVideoId) {
+      throw new Error("This file is not a duplicate of the kept copy.");
+    }
+    return;
+  }
+
+  // Fall back to the catalog codes when filenames no longer carry one (for
+  // example after a title-based rename). Both sides must still agree.
+  const keepCode = keepVideoId ?? keepStoredVideoId;
+  const candidateCode = candidateVideoId ?? candidateStoredVideoId;
+  if (keepCode && candidateCode) {
+    if (keepCode !== candidateCode) {
       throw new Error("This file is not a duplicate of the kept copy.");
     }
     return;
@@ -203,6 +227,10 @@ export async function resolveDuplicateGroup({
 
   const keepKey = comparisonKey(keepPath);
   const keepVideoId = videoIdOf(keepPath);
+  const keepMovieId =
+    database.findMovieIdBySourcePath(keepPath) ??
+    database.findMovieIdBySourcePath(path.resolve(keepPath));
+  const keepStoredVideoId = storedVideoId(keepMovieId ? database.getMovie(keepMovieId) : null);
   const roots = configuredRoots(database);
   const result: DuplicateResolutionResult = { deleted: 0, blocked: 0, failed: [] };
   const seen = new Set<string>();
@@ -255,7 +283,13 @@ export async function resolveDuplicateGroup({
         }
       }
 
-      assertSameWork(keepPath, candidate, keepVideoId);
+      assertSameWork(
+        keepPath,
+        candidate,
+        keepVideoId,
+        keepStoredVideoId,
+        storedVideoId(movie)
+      );
 
       await removeFile(candidate);
       result.deleted += 1;

@@ -23,7 +23,9 @@ async function main() {
   const movies = database
     .listMovies({
       includeGentle: true,
-      query: ""
+      query: "",
+      limit: Number.MAX_SAFE_INTEGER,
+      offset: 0
     })
     .filter((movie) => !movie.posterUrl)
     .slice(0, limit);

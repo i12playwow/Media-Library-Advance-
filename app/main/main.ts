@@ -1484,10 +1484,13 @@ const linkActressMovies = require("../services/actressMovies.cjs").createActress
   });
 
   guardedHandle("movies:backfillPosters", async () => {
+    // Cover the whole visible library, not just the first 200 default page.
     const movieIds = database
       .listMovies({
         includeGentle: gentleUnlocked,
-        query: ""
+        query: "",
+        limit: Number.MAX_SAFE_INTEGER,
+        offset: 0
       })
       .filter((movie) => !movie.posterUrl)
       .map((movie) => movie.id);
