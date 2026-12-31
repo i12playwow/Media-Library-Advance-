@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import type { LibraryMode } from "../../../shared/contracts";
+import type { VideoFormatFilter } from "../../../shared/librarySort";
 import { useT } from "../hooks/useT";
 import { LibraryModeSwitch } from "./LibraryModeSwitch";
 
@@ -48,6 +49,9 @@ export interface BrowseDockFilterProps {
   changeGridColumns: (cols: number) => void;
   groupCopies: boolean;
   setGroupCopies: (value: boolean) => void;
+  /** Optional MP4 / non-MP4 separation for the library grid. */
+  formatFilter?: VideoFormatFilter;
+  setFormatFilter?: (value: VideoFormatFilter) => void;
   matchCount: number;
   shownCount: number;
   /** Normal/gentle library switch. Present in both Browse views. */
@@ -189,6 +193,23 @@ export function BrowseDock({ view, scan, filter }: BrowseDockProps) {
         />
         <span>{tr("dock.groupCopies")}</span>
       </label>
+      {filter.setFormatFilter && (
+        <div className="browse-dock-field">
+          <span className="browse-dock-label">{tr("dock.format")}</span>
+          <div aria-label={tr("dock.format")} className="browse-dock-segment" role="group">
+            {(["all", "mp4", "other"] as const).map((value) => (
+              <button
+                aria-pressed={(filter.formatFilter ?? "all") === value}
+                key={value}
+                onClick={() => filter.setFormatFilter?.(value)}
+                type="button"
+              >
+                {tr(value === "all" ? "dock.formatAll" : value === "mp4" ? "dock.formatMp4" : "dock.formatOther")}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
       <p aria-live="polite" className="browse-dock-count">
         <strong>{filter.shownCount.toLocaleString()}</strong> {tr("dock.shownOf")}{" "}
         <strong>{filter.matchCount.toLocaleString()}</strong> {tr("dock.matching")}

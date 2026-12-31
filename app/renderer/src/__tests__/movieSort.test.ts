@@ -42,7 +42,7 @@ describe("explicit movie sort modes", () => {
 
   it("reloads page one when the sort mode changes and passes it through IPC", () => {
     expect(hookSource).toContain("void refreshMovies(deferredSearchRef.current);");
-    expect(hookSource).toContain("desktopApi.listMovies(query, PAGE_SIZE, offset, sortModeRef.current, shuffleSeedRef.current)");
+    expect(hookSource).toContain("desktopApi.listMovies(query, PAGE_SIZE, offset, sortModeRef.current, shuffleSeedRef.current, formatFilterRef.current)");
     expect(hookSource).toContain('case "actress-unknown-first"');
   });
 });

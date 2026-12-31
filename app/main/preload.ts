@@ -1,5 +1,5 @@
 import type { ActressMetadataRescanSummary, BatchRelinkResult, DuplicateAutoResolveResult, LibraryMoveResult, FtsHealth, RelinkMissingResult } from "../shared/contracts";
-import type { SortMode } from "../shared/librarySort";
+import type { SortMode, VideoFormatFilter } from "../shared/librarySort";
 import { contextBridge, ipcRenderer } from "electron";
 import type {
   AppShellState,
@@ -113,12 +113,12 @@ openPlayerWindow: (id?: string | null): Promise<{ok:boolean}> => ipcRenderer.inv
     ipcRenderer.invoke("shell:showInFolder", filePath),
   pickScanFolder: (options: ScanAutomationOptions): Promise<ScanSummary> =>
     ipcRenderer.invoke("movies:pickScan", options),
-  listMovies: (query?: string, limit?: number, offset?: number, sortMode?: SortMode, shuffleSeed?: number): Promise<MovieRecord[]> =>
-    ipcRenderer.invoke("movies:list", { query, limit, offset, sortMode, shuffleSeed, mode: libraryViewMode }),
+  listMovies: (query?: string, limit?: number, offset?: number, sortMode?: SortMode, shuffleSeed?: number, format?: VideoFormatFilter): Promise<MovieRecord[]> =>
+    ipcRenderer.invoke("movies:list", { query, limit, offset, sortMode, shuffleSeed, format, mode: libraryViewMode }),
   countMovies: (query?: string): Promise<number> =>
     ipcRenderer.invoke("movies:count", { query, mode: libraryViewMode }),
-  countMoviesByMode: (query?: string): Promise<MovieModeCounts> =>
-    ipcRenderer.invoke("movies:modeCounts", { query }),
+  countMoviesByMode: (query?: string, format?: VideoFormatFilter): Promise<MovieModeCounts> =>
+    ipcRenderer.invoke("movies:modeCounts", { query, format }),
   ensureMoviePosters: (movieIds: string[]): Promise<PosterBackfillSummary> =>
     ipcRenderer.invoke("movies:ensurePosters", movieIds),
   refreshMoviePosters: (movieIds: string[]): Promise<PosterBackfillSummary> =>

@@ -65,7 +65,7 @@ const { createCatalogSnapshot } = require("../services/catalogSnapshot.cjs") as 
     restore: (request: { file?: string }) => Promise<CatalogSnapshotRestoreResult>;
   };
 };
-import type { SortMode } from "../shared/librarySort";
+import type { SortMode, VideoFormatFilter } from "../shared/librarySort";
 import type {
   AppShellState,
   BatchRelinkResult,
@@ -1338,11 +1338,12 @@ const linkActressMovies = require("../services/actressMovies.cjs").createActress
       return actressRescan;
     });
     guardedHandle("movies:summary", (event) => { if (event.sender !== mainWindow?.webContents) throw new Error("Unavailable outside the main app."); return require("../services/librarySummary.cjs").librarySummary(database, gentleUnlocked); });
-    guardedHandle("movies:list", async (_event, args?: { query?: string; mode?: LibraryMode; limit?: number; offset?: number; sortMode?: SortMode; shuffleSeed?: number }) => {
+    guardedHandle("movies:list", async (_event, args?: { query?: string; mode?: LibraryMode; limit?: number; offset?: number; sortMode?: SortMode; shuffleSeed?: number; format?: VideoFormatFilter }) => {
     const movies = database.listMovies({
       includeGentle: gentleUnlocked,
             mode: args?.mode === "gentle" ? "gentle" : args?.mode === "normal" ? "normal" : undefined,
       query: args?.query ?? "",
+      format: args?.format === "mp4" || args?.format === "other" ? args.format : undefined,
       shuffleSeed: typeof args?.shuffleSeed === "number" ? args.shuffleSeed : 0,
       limit: args?.limit ?? 200,
       offset: args?.offset ?? 0,
@@ -1363,10 +1364,11 @@ const linkActressMovies = require("../services/actressMovies.cjs").createActress
     });
   });
 
-  guardedHandle("movies:modeCounts", async (_event, args?: { query?: string }) => {
+  guardedHandle("movies:modeCounts", async (_event, args?: { query?: string; format?: VideoFormatFilter }) => {
     return database.countMoviesByMode({
       includeGentle: gentleUnlocked,
-      query: args?.query ?? ""
+      query: args?.query ?? "",
+      format: args?.format === "mp4" || args?.format === "other" ? args.format : undefined
     });
   });
 

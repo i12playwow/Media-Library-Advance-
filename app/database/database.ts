@@ -20,7 +20,7 @@ import type {
   UiLanguage
 } from "../shared/contracts";
 import { DEFAULT_ORGANIZATION_SETTINGS } from "../shared/organizationTemplates";
-import type { SortMode } from "../shared/librarySort";
+import type { SortMode, VideoFormatFilter } from "../shared/librarySort";
 import { DEFAULT_MOVIE_LABEL_FIELDS, normalizeMovieLabelFields, type MovieLabelField } from "../shared/movieLabels";
 
 interface MovieRow {
@@ -194,6 +194,12 @@ function movieOrderBy(sortMode?: SortMode): string {
     default:
       return "updated_at DESC, title ASC";
   }
+}
+
+// MP4 / non-MP4 split by file extension. Uses lower() so ".MP4" matches too.
+function applyVideoFormatClause(clauses: string[], format?: VideoFormatFilter): void {
+  if (format === "mp4") clauses.push("LOWER(source_path) LIKE '%.mp4'");
+  else if (format === "other") clauses.push("LOWER(source_path) NOT LIKE '%.mp4'");
 }
 
 export class DatabaseClient {
@@ -456,6 +462,7 @@ export class DatabaseClient {
     offset?: number;
     sortMode?: SortMode;
     shuffleSeed?: number;
+    format?: VideoFormatFilter;
   }): MovieRecord[] {
     const clauses: string[] = options?.includeMissing ? [] : ["source_missing = 0"];
     const params: (string | number)[] = [];
@@ -467,6 +474,8 @@ export class DatabaseClient {
     if (!includeGentle) {
       clauses.push("library_mode = 'normal'");
     }
+
+    applyVideoFormatClause(clauses, options?.format);
 
     if (query) {
       this.applySearchClause(clauses, params, query);
@@ -539,7 +548,7 @@ export class DatabaseClient {
 
   // Same filter family as countMovies, but one scan reports the whole
   // total/normal/gentle split — the sidebar snapshot's full-library numbers.
-  countMoviesByMode(options?: { includeGentle?: boolean; mode?: LibraryMode; query?: string }): MovieModeCounts {
+  countMoviesByMode(options?: { includeGentle?: boolean; mode?: LibraryMode; query?: string; format?: VideoFormatFilter }): MovieModeCounts {
     const clauses: string[] = ["source_missing = 0"];
     const params: string[] = [];
     const includeGentle = options?.includeGentle ?? false;
@@ -551,6 +560,7 @@ export class DatabaseClient {
     if (!includeGentle) {
       clauses.push("library_mode = 'normal'");
     }
+    applyVideoFormatClause(clauses, options?.format);
     if (query) {
       this.applySearchClause(clauses, params, query);
     }

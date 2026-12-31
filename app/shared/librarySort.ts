@@ -34,6 +34,13 @@ export const SORT_MODES: SortMode[] = [
   "random",
 ];
 
+/** Library filter that separates MP4 files from all other containers. */
+export type VideoFormatFilter = "all" | "mp4" | "other";
+
+export function isMp4Path(sourcePath: string | null | undefined): boolean {
+  return Boolean(sourcePath && /\.mp4$/i.test(sourcePath));
+}
+
 export const SORT_LABELS: Record<SortMode, string> = {
   actress: "Actress A–Z",
   studio: "Studio",

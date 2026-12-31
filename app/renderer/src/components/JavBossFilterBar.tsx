@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import type { LibraryMode } from "../../../shared/contracts";
 import type { BrowseDockFilterProps } from "./BrowseDock";
+import type { VideoFormatFilter } from "../../../shared/librarySort";
 import { LibraryModeSwitch } from "./LibraryModeSwitch";
 import { useT } from "../hooks/useT";
 
@@ -30,6 +31,7 @@ export function JavBossFilterBar({
   actressOptions,
   changeGridColumns,
   density,
+  formatFilter,
   gridColumns,
   groupCopies,
   keywordOptions,
@@ -38,6 +40,7 @@ export function JavBossFilterBar({
   onSearchChange,
   searchInput,
   setDensity,
+  setFormatFilter,
   setGroupCopies,
   setSortMode,
   shownCount,
@@ -74,6 +77,13 @@ export function JavBossFilterBar({
       onRemove: () => onSearchChange(""),
     });
   }
+  if (!actressFilters && setFormatFilter && formatFilter && formatFilter !== "all") {
+    chips.push({
+      key: "format",
+      label: `${tr("dock.format")}: ${tr(formatFilter === "mp4" ? "dock.formatMp4" : "dock.formatOther")}`,
+      onRemove: () => setFormatFilter("all"),
+    });
+  }
   if (actressFilters) {
     const actressQuery = actressFilters.query.trim();
     if (actressQuery) {
@@ -106,6 +116,8 @@ export function JavBossFilterBar({
       actressFilters.setRegion("all");
       actressFilters.setModeFilter("all");
       actressFilters.setOrder("count");
+    } else if (setFormatFilter) {
+      setFormatFilter("all");
     }
     setMenu(null);
   };
@@ -240,6 +252,20 @@ export function JavBossFilterBar({
 
       <div className="jav-filter-bar__controls">
         {libraryMode && <LibraryModeSwitch compact gentleUnlocked={libraryMode.gentleUnlocked} />}
+        {!actressFilters && setFormatFilter && (
+          <div aria-label={tr("dock.format")} className="browse-dock-segment" role="group">
+            {(["all", "mp4", "other"] as const).map((value: VideoFormatFilter) => (
+              <button
+                aria-pressed={(formatFilter ?? "all") === value}
+                key={value}
+                onClick={() => setFormatFilter(value)}
+                type="button"
+              >
+                {tr(value === "all" ? "dock.formatAll" : value === "mp4" ? "dock.formatMp4" : "dock.formatOther")}
+              </button>
+            ))}
+          </div>
+        )}
         <button
           aria-expanded={menu === "tags"}
           aria-label={actressFilters ? tr("dock.actressNames") : tr("dock.tags")}

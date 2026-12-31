@@ -5,10 +5,13 @@ import { useLibraryCounts } from './LibraryCounts';
 export function LibraryModeSwitch({
   gentleUnlocked,
   compact = false,
+  modeCounts,
 }: {
   gentleUnlocked: boolean;
   /** Dock version: just the two mode buttons, no counts or hidden summary. */
   compact?: boolean;
+  /** Counts for the current search and format filter, when the view has them. */
+  modeCounts?: { normal: number; gentle: number } | null;
 }) {
   const api = window.desktopApi;
   const tr = useT();
@@ -34,7 +37,9 @@ export function LibraryModeSwitch({
 
   const normalName = tr('library.normalLibrary');
   const gentleName = gentleUnlocked ? tr('library.gentleLibrary') : tr('library.gentleLocked');
-  const gentleLabel = gentleUnlocked ? `${totals?.byMode?.gentle?.available?.toLocaleString() ?? '—'} ${tr('library.movies')}` : tr('library.locked');
+  const normalAvailable = modeCounts ? modeCounts.normal : totals?.byMode?.normal.available;
+  const gentleAvailable = modeCounts ? modeCounts.gentle : totals?.byMode?.gentle?.available;
+  const gentleLabel = gentleUnlocked ? `${gentleAvailable?.toLocaleString() ?? '—'} ${tr('library.movies')}` : tr('library.locked');
 
   return (
     <div
@@ -44,7 +49,7 @@ export function LibraryModeSwitch({
     >
       <button type="button" aria-label={normalName} aria-pressed={mode === 'normal'} onClick={() => change('normal')}>
         <span className="mode-icon mode-icon-normal" aria-hidden="true" />{tr('library.normal')}
-        {!compact && <small>{totals?.byMode?.normal.available?.toLocaleString() ?? '—'} {tr('library.movies')}</small>}
+        {!compact && <small>{normalAvailable?.toLocaleString() ?? '—'} {tr('library.movies')}</small>}
       </button>
       <button type="button" aria-label={gentleName} aria-pressed={mode === 'gentle'} disabled={!gentleUnlocked} title={gentleUnlocked ? tr('library.browseGentle') : tr('library.unlockGentle')} onClick={() => change('gentle')}>
         <span className="mode-icon mode-icon-gentle" aria-hidden="true" />{tr('library.gentle')}

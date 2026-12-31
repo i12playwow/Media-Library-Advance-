@@ -34,6 +34,9 @@ test-results/
 # Freebuff session workspace artifacts
 .freebuff/
 
+# Agent tool workspace artifacts
+.codebuddy/
+
 # IDE
 .idea/
 

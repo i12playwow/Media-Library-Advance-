@@ -11,7 +11,7 @@ import {
 } from "react";
 import type { AppPage, LibraryMode, MovieModeCounts, MovieRecord } from "../../../shared/contracts";
 import { buildActressAliasIndex, normalizeActressNameKey, parseActressNameVariants } from "../../../shared/actressNames";
-import { SORT_MODES, type SortMode } from "../../../shared/librarySort";
+import { SORT_MODES, type SortMode, type VideoFormatFilter } from "../../../shared/librarySort";
 import { deriveRegionLabel, deriveStudioName, deriveTagLabel } from "../utils";
 
 const SORT_MODE_STORAGE_KEY = "mla-sort-mode";
@@ -38,6 +38,8 @@ function isUnknownActress(name: string): boolean {
 
 interface UseLibraryOptions {
   desktopApi: typeof window.desktopApi | undefined;
+  /** Separates MP4 files from non-MP4 containers in the library grid. */
+  formatFilter?: VideoFormatFilter;
   /** Triggers a movie-list re-fetch when the gentle-unlock status changes. */
   gentleUnlocked: boolean | undefined;
   /** Whether a scan is currently active (controls poster warmup effect). */
@@ -50,6 +52,7 @@ interface UseLibraryOptions {
 
 export function useLibrary({
   desktopApi,
+  formatFilter = "all",
   gentleUnlocked,
   isScanning,
   setActivePage,
@@ -96,6 +99,8 @@ export function useLibrary({
   deferredSearchRef.current = deferredSearch;
   const sortModeRef = useRef(sortMode);
   sortModeRef.current = sortMode;
+  const formatFilterRef = useRef(formatFilter);
+  formatFilterRef.current = formatFilter;
   // Seed for the random sort: one shuffle session per selection. The database
   // derives a stable order from (movie id, seed), so page 2 never repeats
   // page 1; picking Random again rolls a new seed and a fresh shuffle.
@@ -290,7 +295,7 @@ export function useLibrary({
     setMovieLoadOffset(0);
     void refreshMovies(deferredSearch);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [desktopApi, gentleUnlocked, deferredSearch]);
+  }, [desktopApi, gentleUnlocked, deferredSearch, formatFilter]);
 
   // Poster warmup: back-fill posters for movies that are missing one.
   // Runs after each list refresh/append instead of in a mount-only effect,
@@ -347,8 +352,8 @@ export function useLibrary({
     const offset = append ? libraryOffset.current : 0;
     try {
     const [nextMovies, modeCounts] = await Promise.all([
-      desktopApi.listMovies(query, PAGE_SIZE, offset, sortModeRef.current, shuffleSeedRef.current),
-      append ? Promise.resolve(null) : desktopApi.countMoviesByMode(query),
+      desktopApi.listMovies(query, PAGE_SIZE, offset, sortModeRef.current, shuffleSeedRef.current, formatFilterRef.current),
+      append ? Promise.resolve(null) : desktopApi.countMoviesByMode(query, formatFilterRef.current),
     ]);
     if (request === libraryRequest.current) libraryOffset.current = offset + nextMovies.length;
 
@@ -392,7 +397,8 @@ export function useLibrary({
       movieIds.length,
       0,
       sortModeRef.current,
-      shuffleSeedRef.current
+      shuffleSeedRef.current,
+      formatFilterRef.current
     );
     const posterMap = new Map(nextMovies.map((m) => [m.id, m.posterUrl]));
     const updated = moviesRef.current.map((movie) =>

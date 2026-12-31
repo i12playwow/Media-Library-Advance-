@@ -1,5 +1,5 @@
 import type { ActressMetadataRescanSummary, BatchRelinkResult, DuplicateAutoResolveResult, LibraryMoveResult, FtsHealth, RelinkMissingResult } from "../../shared/contracts";
-import type { SortMode } from "../../shared/librarySort";
+import type { SortMode, VideoFormatFilter } from "../../shared/librarySort";
 import type {
   AppShellState,
   BackupManifestResult,
@@ -86,9 +86,9 @@ declare global {
       pickScanFolder: (options: ScanAutomationOptions) => Promise<ScanSummary>;
       getLibraryViewMode: () => "all" | "normal" | "gentle";
       setLibraryViewMode: (mode: "normal" | "gentle") => void;
-      listMovies: (query?: string, limit?: number, offset?: number, sortMode?: SortMode, shuffleSeed?: number) => Promise<MovieRecord[]>;
+      listMovies: (query?: string, limit?: number, offset?: number, sortMode?: SortMode, shuffleSeed?: number, format?: VideoFormatFilter) => Promise<MovieRecord[]>;
       countMovies: (query?: string) => Promise<number>;
-      countMoviesByMode: (query?: string) => Promise<MovieModeCounts>;
+      countMoviesByMode: (query?: string, format?: VideoFormatFilter) => Promise<MovieModeCounts>;
       linkActressMovies: (name: string, ids: string[]) => Promise<{ name: string; updated: string[]; failed: Array<{ id: string; error: string }> }>;
       rescanActressMetadata?: () => Promise<ActressMetadataRescanSummary>;
       librarySummary: () => Promise<{ cataloged: number; available: number | null; missing: number | null; normal: number; gentle: number | null; scope: "all" | "normal" }>;

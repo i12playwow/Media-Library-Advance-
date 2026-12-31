@@ -4252,6 +4252,7 @@ kbd {
   color: var(--muted);
   font: inherit;
   font-size: 0.76rem;
+  white-space: nowrap;
   cursor: pointer;
 }
 

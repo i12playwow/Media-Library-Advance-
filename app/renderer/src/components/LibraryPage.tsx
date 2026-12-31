@@ -2,7 +2,7 @@ import { LibraryModeSwitch } from "./LibraryModeSwitch";
 import { LibraryCounts } from "./LibraryCounts";
 import type React from "react";
 import { useEffect, useRef, useState } from "react";
-import type { LibraryMode, MovieLabelField, MovieRecord } from "../../../shared/contracts";
+import type { LibraryMode, MovieLabelField, MovieModeCounts, MovieRecord } from "../../../shared/contracts";
 import { distinctPosterMovies } from "../distinctPosterMovies";
 import { MovieTile } from "./MovieTile";
 import { MovieIconTile } from "./MovieIconTile";
@@ -16,6 +16,8 @@ interface LibraryPageProps {
   movies: MovieRecord[];
   sortedMovies: MovieRecord[];
   movieTotalCount: number;
+  /** Filtered counts per library mode for the current search and format filter. */
+  modeCounts?: MovieModeCounts;
   gridColumns: number;
   selectedMovieId: string | null;
   selectedIdSet: Set<string>;
@@ -57,12 +59,15 @@ interface LibraryPageProps {
   onBatchReject?: (ids: string[]) => Promise<void>;
   /** JAV-rename selected movies, then auto-resolve duplicates. */
   onBatchRename?: (ids: string[]) => Promise<void>;
+  /** Queue selected movies for MP4 conversion. */
+  onBatchConvertToMp4?: (ids: string[]) => Promise<void>;
 }
 
 export function LibraryPage({
   movies,
   sortedMovies,
   movieTotalCount,
+  modeCounts,
   gridColumns,
   selectedMovieId,
   selectedIdSet,
@@ -92,6 +97,7 @@ export function LibraryPage({
   onBatchRelink,
   onBatchReject,
   onBatchRename,
+  onBatchConvertToMp4,
 }: LibraryPageProps) {
     const tr = useT();
   const selectedIds = [...selectedIdSet];
@@ -169,7 +175,7 @@ export function LibraryPage({
     <section className="page library-page">
       <div className="panel">
         <div className="panel-header library-panel-header">
-          <LibraryModeSwitch gentleUnlocked={gentleUnlocked} />
+          <LibraryModeSwitch gentleUnlocked={gentleUnlocked} modeCounts={modeCounts} />
           {onSelectMissingPosters && (
             <button
               className="ghost-button"
@@ -276,6 +282,16 @@ export function LibraryPage({
                 type="button"
               >
                 {tr("library.batchRelink")}
+              </button>
+            )}
+            {onBatchConvertToMp4 && (
+              <button
+                className="ghost-button"
+                disabled={isScanning || batchBusy}
+                onClick={() => void runBatch(() => onBatchConvertToMp4(selectedIds))}
+                type="button"
+              >
+                {tr("library.convertToMp4")}
               </button>
             )}
             {(onBatchRename || onBatchReject || onRemoveMovies) && (

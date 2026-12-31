@@ -58,7 +58,7 @@ import {
   buildOrganizationPreview,
   getRejectedStatusLabel,
 } from "./utils";
-import { SORT_LABELS, SORT_LABEL_KEYS } from "../../shared/librarySort";
+import { SORT_LABELS, SORT_LABEL_KEYS, isMp4Path, type VideoFormatFilter } from "../../shared/librarySort";
 
 const pages: { id: AppPage; label: string }[] = [
   { id: "home", label: "Home" },
@@ -175,6 +175,19 @@ export function App() {
     onScanRefresh: () => refreshMoviesRef.current(),
   });
 
+  const [formatFilter, setFormatFilterState] = useState<VideoFormatFilter>(() => {
+    try {
+      const saved = window.localStorage.getItem("mla-format-filter");
+      return saved === "mp4" || saved === "other" ? saved : "all";
+    } catch {
+      return "all";
+    }
+  });
+  const setFormatFilter = useCallback((value: VideoFormatFilter) => {
+    setFormatFilterState(value);
+    try { window.localStorage.setItem("mla-format-filter", value); } catch { /* storage unavailable */ }
+  }, []);
+
   const {
     movies, setMovies,
     movieTotalCount, setMovieTotalCount, movieModeCounts, movieLoadOffset, setMovieLoadOffset,
@@ -193,6 +206,7 @@ export function App() {
     refreshMovies, loadMoreMovies, refreshPostersOnly,
   } = useLibrary({
     desktopApi,
+    formatFilter,
     gentleUnlocked: appState?.gentleUnlocked,
     isScanning,
     setActivePage,
@@ -540,6 +554,29 @@ export function App() {
       setStatusMessage(`${result.failed.length} duplicate(s) could not be resolved: ${result.failed[0].error}`);
     }
     return result.deleted;
+  }
+
+  async function handleBatchConvertToMp4(ids: string[]): Promise<void> {
+    if (!desktopApi?.processingEnqueueMovie) return;
+    const targets = ids
+      .map((id) => movies.find((movie) => movie.id === id) ?? allMoviesPool.find((movie) => movie.id === id))
+      .filter((movie): movie is MovieRecord => movie !== undefined && !isMp4Path(movie.sourcePath));
+    if (targets.length === 0) {
+      setStatusMessage(tr("library.convertToMp4Already"));
+      return;
+    }
+    setStatusMessage(tr("library.convertToMp4Queuing", { count: targets.length }));
+    try {
+      let queue = processingQueue;
+      for (const movie of targets) {
+        queue = await desktopApi.processingEnqueueMovie(movie.id);
+      }
+      setProcessingQueue(queue);
+      setSelectedIds([]);
+      setStatusMessage(tr("library.convertToMp4Queued", { count: targets.length }));
+    } catch (error) {
+      setStatusMessage(error instanceof Error ? error.message : tr("library.convertToMp4Failed"));
+    }
   }
 
   async function handleBatchRelink(ids: string[]): Promise<void> {
@@ -1076,6 +1113,7 @@ export function App() {
               } : undefined}
               changeGridColumns={changeGridColumns}
               density={density}
+              formatFilter={formatFilter}
               gridColumns={gridColumns}
               groupCopies={groupCopies}
               keywordOptions={keywordOptions}
@@ -1084,9 +1122,10 @@ export function App() {
               onSearchChange={setSearchInput}
               searchInput={searchInput}
               setDensity={setDensity}
+              setFormatFilter={browseView === "library" ? setFormatFilter : undefined}
               setGroupCopies={setGroupCopies}
               setSortMode={setSortMode as (value: never) => void}
-              shownCount={movies.length}
+              shownCount={sortedMovies.length}
               sortMode={sortMode}
               sortOptions={SORT_OPTIONS}
               view={browseView}
@@ -1101,6 +1140,7 @@ export function App() {
               onBatchRelink={handleBatchRelink}
               onBatchReject={handleBatchReject}
               onBatchRename={handleBatchRename}
+              onBatchConvertToMp4={handleBatchConvertToMp4}
               gridColumns={gridColumns}
               gridRef={gridRef as React.RefObject<HTMLDivElement>}
               groupCopies={groupCopies}
@@ -1112,6 +1152,7 @@ export function App() {
               movieLabelFields={appState.movieLabelFields}
               movies={movies}
               movieTotalCount={movieTotalCount}
+              modeCounts={movieModeCounts}
               onMoveIds={moveIds}
               onMoveIdsToFolder={moveIdsToFolder}
               onOpenActress={openActressProfile}
