@@ -4,7 +4,7 @@
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { makeDesktopApi, openLibrary, tileIds } from "./helpers/appHarness";
+import { makeDesktopApi, openLibrary, selectTile, tileIds } from "./helpers/appHarness";
 
 // happy-dom on Node 26 exposes no localStorage unless --localstorage-file is
 // passed; the app reads and writes it for the format filter.
@@ -71,6 +71,19 @@ describe("video format filter in the Library dock", () => {
     expect(storage.get(FORMAT_KEY)).toBe("all");
     expect(screen.queryByRole("button", { name: /Remove filter Video format/ })).toBeNull();
     await waitFor(() => expect(tileIds(container).sort()).toEqual(["avi-1", "mkv-1", "mp4-1"]));
+  });
+
+  it("clears the selection when a format switch hides the selected tile", async () => {
+    const { api } = makeDesktopApi();
+    const container = await openLibrary(api);
+
+    selectTile(container, "mp4-1");
+    await waitFor(() => expect(screen.getByText("1 selected")).toBeTruthy());
+
+    fireEvent.click(formatButton("Non-MP4"));
+
+    await waitFor(() => expect(screen.queryByRole("group", { name: "Selection actions" })).toBeNull());
+    await waitFor(() => expect(tileIds(container).sort()).toEqual(["avi-1", "mkv-1"]));
   });
 
   it("restores the saved MP4 choice on start", async () => {

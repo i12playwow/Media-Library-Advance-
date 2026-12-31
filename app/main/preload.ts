@@ -115,8 +115,8 @@ openPlayerWindow: (id?: string | null): Promise<{ok:boolean}> => ipcRenderer.inv
     ipcRenderer.invoke("movies:pickScan", options),
   listMovies: (query?: string, limit?: number, offset?: number, sortMode?: SortMode, shuffleSeed?: number, format?: VideoFormatFilter): Promise<MovieRecord[]> =>
     ipcRenderer.invoke("movies:list", { query, limit, offset, sortMode, shuffleSeed, format, mode: libraryViewMode }),
-  countMovies: (query?: string): Promise<number> =>
-    ipcRenderer.invoke("movies:count", { query, mode: libraryViewMode }),
+  countMovies: (query?: string, format?: VideoFormatFilter): Promise<number> =>
+    ipcRenderer.invoke("movies:count", { query, format, mode: libraryViewMode }),
   countMoviesByMode: (query?: string, format?: VideoFormatFilter): Promise<MovieModeCounts> =>
     ipcRenderer.invoke("movies:modeCounts", { query, format }),
   ensureMoviePosters: (movieIds: string[]): Promise<PosterBackfillSummary> =>

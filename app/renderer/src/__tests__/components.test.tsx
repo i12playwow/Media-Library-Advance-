@@ -730,9 +730,6 @@ describe("AppSidebar library snapshot", () => {
         onNavigate={() => {}}
         movies={[makeMovie(), makeMovie({ id: "second-id" })]}
         gentleUnlocked={true}
-        totalMovies={2}
-        normalCount={2}
-        gentleCount={0}
         statusMessage="Ready"
       />
     );

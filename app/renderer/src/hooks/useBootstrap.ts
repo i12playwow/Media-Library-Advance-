@@ -6,6 +6,7 @@ import type {
   MovieRecord,
   PlayerSettings,
 } from "../../../shared/contracts";
+import type { VideoFormatFilter } from "../../../shared/librarySort";
 
 type DesktopApi = NonNullable<typeof window.desktopApi>;
 
@@ -13,6 +14,8 @@ const PAGE_SIZE = 200;
 
 interface UseBootstrapOptions {
   desktopApi: DesktopApi | undefined;
+  /** Saved library format filter; the first load must match it. */
+  formatFilter?: VideoFormatFilter;
   initFromAppState: (state: AppShellState) => void;
   setAppState: (state: AppShellState) => void;
   setMovies: (movies: MovieRecord[]) => void;
@@ -28,6 +31,7 @@ interface UseBootstrapOptions {
 
 export function useBootstrap({
   desktopApi,
+  formatFilter = "all",
   initFromAppState,
   setAppState,
   setMovies,
@@ -54,8 +58,8 @@ export function useBootstrap({
       // Load first page of movies immediately
       try {
         const [firstPage, total] = await Promise.all([
-          desktopApi.listMovies(undefined, PAGE_SIZE, 0),
-          desktopApi.countMovies(),
+          desktopApi.listMovies(undefined, PAGE_SIZE, 0, undefined, undefined, formatFilter),
+          desktopApi.countMovies(undefined, formatFilter),
         ]);
         startTransition(() => {
           setMovies(firstPage);

@@ -93,7 +93,7 @@ export function makeDesktopApi() {
     getLibraryViewMode: () => "all",
     setLibraryViewMode: () => {},
     listMovies,
-    countMovies: async () => seededMovies.length,
+    countMovies: async (_query?: string, format?: VideoFormatFilter) => moviesForFormat(format).length,
     countMoviesByMode,
     listAllMovies: async () => seededMovies,
     getActressPhotos: async () => ({}),

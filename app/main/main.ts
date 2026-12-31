@@ -1356,11 +1356,12 @@ const linkActressMovies = require("../services/actressMovies.cjs").createActress
     );
   });
 
-  guardedHandle("movies:count", async (_event, args?: { query?: string; mode?: LibraryMode }) => {
+  guardedHandle("movies:count", async (_event, args?: { query?: string; mode?: LibraryMode; format?: VideoFormatFilter }) => {
     return database.countMovies({
       includeGentle: gentleUnlocked,
             mode: args?.mode === "gentle" ? "gentle" : args?.mode === "normal" ? "normal" : undefined,
-      query: args?.query ?? ""
+      query: args?.query ?? "",
+      format: args?.format === "mp4" || args?.format === "other" ? args.format : undefined
     });
   });
 

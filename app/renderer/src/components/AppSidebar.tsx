@@ -23,10 +23,6 @@ interface AppSidebarProps {
   onCancelScan?: () => void;
   gentleUnlocked?: boolean;
   movies: MovieRecord[];
-  /** Full library total for the current filter — computed over the whole DB, not the loaded page. */
-  totalMovies: number;
-  normalCount: number;
-  gentleCount: number;
   statusMessage: string;
 }
 
@@ -43,10 +39,7 @@ export const AppSidebar = memo(function AppSidebar({
   onOpenScanOptions,
   onCancelScan,
   movies,
-  totalMovies,
   gentleUnlocked = false,
-  normalCount,
-  gentleCount,
   statusMessage,
 }: AppSidebarProps) {
   const libraryTotals=useLibraryCounts(gentleUnlocked,movies.length);

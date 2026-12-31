@@ -87,7 +87,7 @@ declare global {
       getLibraryViewMode: () => "all" | "normal" | "gentle";
       setLibraryViewMode: (mode: "normal" | "gentle") => void;
       listMovies: (query?: string, limit?: number, offset?: number, sortMode?: SortMode, shuffleSeed?: number, format?: VideoFormatFilter) => Promise<MovieRecord[]>;
-      countMovies: (query?: string) => Promise<number>;
+      countMovies: (query?: string, format?: VideoFormatFilter) => Promise<number>;
       countMoviesByMode: (query?: string, format?: VideoFormatFilter) => Promise<MovieModeCounts>;
       linkActressMovies: (name: string, ids: string[]) => Promise<{ name: string; updated: string[]; failed: Array<{ id: string; error: string }> }>;
       rescanActressMetadata?: () => Promise<ActressMetadataRescanSummary>;

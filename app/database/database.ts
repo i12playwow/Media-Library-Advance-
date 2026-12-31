@@ -521,7 +521,7 @@ export class DatabaseClient {
     );
   }
 
-  countMovies(options?: { includeGentle?: boolean; mode?: LibraryMode; query?: string }): number {
+  countMovies(options?: { includeGentle?: boolean; mode?: LibraryMode; query?: string; format?: VideoFormatFilter }): number {
     const clauses: string[] = ["source_missing = 0"];
     const params: string[] = [];
     const includeGentle = options?.includeGentle ?? false;
@@ -533,6 +533,7 @@ export class DatabaseClient {
     if (!includeGentle) {
       clauses.push("library_mode = 'normal'");
     }
+    applyVideoFormatClause(clauses, options?.format);
     if (query) {
       this.applySearchClause(clauses, params, query);
     }

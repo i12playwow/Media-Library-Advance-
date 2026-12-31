@@ -371,6 +371,17 @@ export function App() {
     handleGridMouseDown, handleTileClick, toggleSelected,
   } = useSelection({ moviesRef, activePageRef });
 
+  // A format switch can hide the selected tiles, so drop the selection like a
+  // library mode switch does.
+  const formatMountedRef = useRef(false);
+  useEffect(() => {
+    if (!formatMountedRef.current) {
+      formatMountedRef.current = true;
+      return;
+    }
+    setSelectedIds([]);
+  }, [formatFilter]);
+
   const selectedMovie = useMemo(
     () => movies.find((movie) => movie.id === selectedMovieId) ?? null,
     [movies, selectedMovieId]
@@ -518,6 +529,7 @@ export function App() {
 
   useBootstrap({
     desktopApi,
+    formatFilter,
     initFromAppState,
     setAppState,
     setMovies,
@@ -570,8 +582,9 @@ export function App() {
       let queue = processingQueue;
       for (const movie of targets) {
         queue = await desktopApi.processingEnqueueMovie(movie.id);
+        // Keep the shown queue current even if a later enqueue fails.
+        setProcessingQueue(queue);
       }
-      setProcessingQueue(queue);
       setSelectedIds([]);
       setStatusMessage(tr("library.convertToMp4Queued", { count: targets.length }));
     } catch (error) {
@@ -971,9 +984,6 @@ export function App() {
         onOpenScanOptions={openScanOptions}
         onCancelScan={() => void desktopApi?.cancelScan()}
         gentleUnlocked={appState?.gentleUnlocked ?? false}
-        totalMovies={movieTotalCount}
-        normalCount={movieModeCounts.normal}
-        gentleCount={movieModeCounts.gentle}
         statusMessage={statusMessage}
       />
 

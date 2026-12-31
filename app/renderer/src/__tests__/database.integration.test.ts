@@ -211,6 +211,12 @@ describe("DatabaseClient integration", () => {
 
       // No format filter: everything, split by mode.
       expect(client.countMoviesByMode({ includeGentle: true })).toEqual({ total: 5, normal: 3, gentle: 2 });
+      expect(client.countMovies({ includeGentle: true })).toBe(5);
+
+      // countMovies applies the same format clause as the list and mode counts.
+      expect(client.countMovies({ includeGentle: true, format: "mp4" })).toBe(3);
+      expect(client.countMovies({ includeGentle: true, format: "other" })).toBe(2);
+      expect(client.countMovies({ includeGentle: false, format: "mp4" })).toBe(2);
 
       // MP4: case-insensitive on the .mp4 extension, in both list and counts.
       expect(client.countMoviesByMode({ includeGentle: true, format: "mp4" })).toEqual({ total: 3, normal: 2, gentle: 1 });
