@@ -2,7 +2,7 @@ import { _electron as electron, expect, test } from "@playwright/test";
 import fs from "node:fs/promises";
 import { closeApp, createProfile, toggleGentle } from "./helpers/profile";
 
-test("Electron app smoke flow covers library, gentle toggle, player, and theme persistence", async () => {
+test("Electron app smoke flow covers library, video format filter, gentle toggle, player, and theme persistence", async () => {
   const profile = await createProfile();
   const launchEnv = {
     ...process.env,
@@ -21,9 +21,33 @@ test("Electron app smoke flow covers library, gentle toggle, player, and theme p
     await expect(libraryButton).toBeEnabled();
 
     await libraryButton.click();
-    await expect(page.locator(".movie-tile").filter({ hasText: "Alpha Feature" }).first()).toBeVisible();
-    await expect(page.locator(".movie-tile").filter({ hasText: "Zeta Feature" }).first()).toBeVisible();
+    const alphaTile = page.locator(".movie-tile").filter({ hasText: "Alpha Feature" });
+    const betaTile = page.locator(".movie-tile").filter({ hasText: "Beta Feature" });
+    const zetaTile = page.locator(".movie-tile").filter({ hasText: "Zeta Feature" });
+    await expect(alphaTile.first()).toBeVisible();
+    await expect(betaTile.first()).toBeVisible();
+    await expect(zetaTile.first()).toBeVisible();
     await expect(page.locator(".movie-tile").filter({ hasText: "Gentle Feature" })).toHaveCount(0);
+
+    // Video format filter: MP4 hides the .mkv movie, Non-MP4 shows only it,
+    // and All formats brings the whole normal library back.
+    const formatGroup = page.getByRole("group", { name: "Video format" });
+    const formatButton = (name: "All formats" | "MP4" | "Non-MP4") =>
+      formatGroup.getByRole("button", { name, exact: true });
+    await formatButton("MP4").click();
+    await expect(formatButton("MP4")).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByText("Video format: MP4", { exact: true })).toBeVisible();
+    await expect(alphaTile.first()).toBeVisible();
+    await expect(zetaTile.first()).toBeVisible();
+    await expect(betaTile).toHaveCount(0);
+    await formatButton("Non-MP4").click();
+    await expect(betaTile.first()).toBeVisible();
+    await expect(alphaTile).toHaveCount(0);
+    await expect(zetaTile).toHaveCount(0);
+    await formatButton("All formats").click();
+    await expect(alphaTile.first()).toBeVisible();
+    await expect(betaTile.first()).toBeVisible();
+    await expect(zetaTile.first()).toBeVisible();
 
     // Gentle starts locked; the Ctrl+Alt+D shortcut toggles it for this session.
     await expect(page.getByLabel("Gentle off")).toBeVisible();
@@ -57,6 +81,13 @@ test("Electron app smoke flow covers library, gentle toggle, player, and theme p
     await themeToggle.check();
     await page.getByRole("button", { name: "Save theme" }).click();
     await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+
+    // Leave the MP4 filter active so the relaunch can prove it is restored.
+    await libraryButton.click();
+    await expect(alphaTile.first()).toBeVisible();
+    await formatButton("MP4").click();
+    await expect(formatButton("MP4")).toHaveAttribute("aria-pressed", "true");
+    await expect(betaTile).toHaveCount(0);
   } finally {
     await closeApp(app);
   }
@@ -70,6 +101,12 @@ test("Electron app smoke flow covers library, gentle toggle, player, and theme p
     const page = await relaunched.firstWindow();
     await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
     await page.getByRole("button", { name: "Library", exact: true }).click();
+    // The saved MP4 format filter is restored from localStorage.
+    const relaunchedFormatGroup = page.getByRole("group", { name: "Video format" });
+    await expect(relaunchedFormatGroup.getByRole("button", { name: "MP4", exact: true })).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByText("Video format: MP4", { exact: true })).toBeVisible();
+    await expect(page.locator(".movie-tile").filter({ hasText: "Alpha Feature" }).first()).toBeVisible();
+    await expect(page.locator(".movie-tile").filter({ hasText: "Beta Feature" })).toHaveCount(0);
     // Gentle unlock is per-session: a relaunch starts locked again.
     await expect(page.locator(".movie-tile").filter({ hasText: "Gentle Feature" })).toHaveCount(0);
     await expect(page.getByLabel("Gentle off")).toBeVisible();

@@ -51,11 +51,13 @@ export async function createProfile() {
 
   try {
     const alphaPath = path.join(normalRoot, "Alpha Feature.mp4");
+    const betaPath = path.join(normalRoot, "Beta Feature.mkv");
     const zetaPath = path.join(normalRoot, "Zeta Feature.mp4");
     const gentlePath = path.join(gentleRoot, "Gentle Feature.mp4");
     const zetaSubtitlePath = path.join(normalRoot, "Zeta Feature.srt");
 
     await fs.writeFile(alphaPath, "alpha");
+    await fs.writeFile(betaPath, "beta");
     await fs.writeFile(zetaPath, "zeta");
     await fs.writeFile(gentlePath, "gentle");
     await fs.writeFile(zetaSubtitlePath, subtitleFixture);
@@ -137,6 +139,21 @@ export async function createProfile() {
       "none",
       JSON.stringify(["Alpha Actress"]),
       JSON.stringify(["AAA"]),
+      now
+    );
+    insertMovie.run(
+      "beta-id",
+      "Beta Feature",
+      2021,
+      "BBB-001",
+      betaPath,
+      normalRoot,
+      "normal",
+      "1080p",
+      null,
+      "none",
+      JSON.stringify(["Beta Actress"]),
+      JSON.stringify(["BBB"]),
       now
     );
     insertMovie.run(
