@@ -578,17 +578,24 @@ export function App() {
       return;
     }
     setStatusMessage(tr("library.convertToMp4Queuing", { count: targets.length }));
+    let queued = 0;
     try {
       let queue = processingQueue;
       for (const movie of targets) {
         queue = await desktopApi.processingEnqueueMovie(movie.id);
+        queued += 1;
         // Keep the shown queue current even if a later enqueue fails.
         setProcessingQueue(queue);
       }
       setSelectedIds([]);
       setStatusMessage(tr("library.convertToMp4Queued", { count: targets.length }));
     } catch (error) {
-      setStatusMessage(error instanceof Error ? error.message : tr("library.convertToMp4Failed"));
+      const detail = error instanceof Error ? error.message : tr("library.convertToMp4Failed");
+      setStatusMessage(
+        queued > 0
+          ? `${tr("library.convertToMp4Partial", { queued, count: targets.length })} ${detail}`
+          : detail
+      );
     }
   }
 

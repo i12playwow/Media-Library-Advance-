@@ -62,7 +62,7 @@ describe("batch convert selected movies to MP4", () => {
     expect(screen.getByText("1 selected")).toBeTruthy();
   });
 
-  it("shows the error and keeps the selection when a queue request fails", async () => {
+  it("reports how many were queued when a later queue request fails", async () => {
     const { api, processingEnqueueMovie } = makeDesktopApi();
     processingEnqueueMovie.mockImplementation(async (movieId: string) => {
       if (movieId === "avi-1") throw new Error("MP4 conversion is not available.");
@@ -76,9 +76,29 @@ describe("batch convert selected movies to MP4", () => {
 
     fireEvent.click(convertButton());
 
-    await waitFor(() => expect(statusNoteText()).toBe("MP4 conversion is not available."));
+    await waitFor(() =>
+      expect(statusNoteText()).toBe(
+        "Queued 1 of 2 movie(s) before the error. MP4 conversion is not available."
+      )
+    );
     expect(processingEnqueueMovie.mock.calls).toEqual([["mkv-1"], ["avi-1"]]);
     expect(selectionBar()).not.toBeNull();
     expect(screen.getByText("2 selected")).toBeTruthy();
+  });
+
+  it("shows only the error and keeps the selection when the first queue request fails", async () => {
+    const { api, processingEnqueueMovie } = makeDesktopApi();
+    processingEnqueueMovie.mockRejectedValue(new Error("Queue is offline."));
+    const container = await openLibrary(api);
+
+    selectTile(container, "mkv-1");
+    await waitFor(() => expect(screen.getByText("1 selected")).toBeTruthy());
+
+    fireEvent.click(convertButton());
+
+    await waitFor(() => expect(statusNoteText()).toBe("Queue is offline."));
+    expect(processingEnqueueMovie.mock.calls).toEqual([["mkv-1"]]);
+    expect(selectionBar()).not.toBeNull();
+    expect(screen.getByText("1 selected")).toBeTruthy();
   });
 });
