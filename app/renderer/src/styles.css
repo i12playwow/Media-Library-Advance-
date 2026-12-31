@@ -3448,25 +3448,6 @@ kbd {
   text-overflow: ellipsis;
 }
 
-.scan-stop-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
-  padding: 0.35rem 0.85rem;
-  border-radius: 6px;
-  border: 1.5px solid #e74c3c;
-  background: rgba(231, 76, 60, 0.12);
-  color: #e74c3c;
-  font-size: 0.82rem;
-  font-weight: 600;
-  cursor: pointer;
-  transition: background 0.15s, transform 0.1s;
-}
-.scan-stop-btn:hover {
-  background: rgba(231, 76, 60, 0.25);
-  transform: scale(1.03);
-}
-
 .scan-restart-btn {
   display: inline-flex;
   align-items: center;
@@ -3870,10 +3851,6 @@ kbd {
   border-bottom: 0;
 }
 
-.browse-filter-menu {
-  position: relative;
-}
-
 .browse-filter-trigger {
   display: inline-flex;
   align-items: center;
@@ -4113,108 +4090,23 @@ kbd {
 }
 
 .browse-tab:focus-visible,
-.browse-dock-head:focus-visible,
-.browse-dock button:focus-visible,
 .actress-badge:focus-visible,
 .tile-expand:focus-visible {
   outline: 2px solid var(--secondary);
   outline-offset: 2px;
 }
 
-/* Panel + dock side by side; the view column must be allowed to shrink or
-   the grid's min-content width pushes the dock off screen. */
+/* The view column must be allowed to shrink or the library grid's min-content
+   width overflows the page. */
 .browse-body {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 220px;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.75rem;
   align-items: start;
 }
 
 .browse-views {
   min-width: 0;
-}
-
-.browse-dock {
-  position: sticky;
-  top: calc(var(--browse-sticky-top, 0px) + 56px);
-  display: flex;
-  flex-direction: column;
-  gap: 0.6rem;
-  min-width: 0;
-}
-
-.browse-dock-section {
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  background: var(--panel);
-  overflow: hidden;
-}
-
-.browse-dock-head {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  width: 100%;
-  padding: 0.65rem 0.8rem;
-  border: 0;
-  background: transparent;
-  color: var(--text);
-  font: inherit;
-  font-weight: 600;
-  cursor: pointer;
-  text-align: left;
-}
-
-.browse-dock-head:hover {
-  background: rgba(255, 255, 255, 0.04);
-}
-
-.browse-dock-icon {
-  color: var(--secondary);
-  font-size: 0.9rem;
-  line-height: 1;
-}
-
-.browse-dock-title {
-  flex: 1;
-  font-size: 0.86rem;
-  letter-spacing: 0.02em;
-}
-
-.browse-dock-chevron {
-  color: var(--muted);
-  font-size: 0.9rem;
-}
-
-.browse-dock-live {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--primary);
-  box-shadow: 0 0 0 0 rgba(255, 122, 61, 0.5);
-  animation: browse-dock-pulse 1.6s ease-out infinite;
-}
-
-@keyframes browse-dock-pulse {
-  0% { box-shadow: 0 0 0 0 rgba(255, 122, 61, 0.45); }
-  100% { box-shadow: 0 0 0 8px rgba(255, 122, 61, 0); }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .browse-dock-live { animation: none; }
-}
-
-.browse-dock-body {
-  display: flex;
-  flex-direction: column;
-  gap: 0.6rem;
-  padding: 0 0.8rem 0.85rem;
-}
-
-.browse-dock-body .secondary-button,
-.browse-dock-body .ghost-button {
-  width: 100%;
-  justify-content: flex-start;
 }
 
 .browse-dock-field {
@@ -4278,63 +4170,6 @@ kbd {
 
 .browse-dock-count strong {
   color: var(--text);
-}
-
-.browse-dock-progress {
-  display: flex;
-  flex-direction: column;
-  gap: 0.35rem;
-  font-size: 0.76rem;
-  color: var(--muted);
-}
-
-.browse-dock-progress-row {
-  display: flex;
-  justify-content: space-between;
-  gap: 0.5rem;
-  color: var(--text);
-}
-
-.browse-dock-bar {
-  height: 5px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.08);
-  overflow: hidden;
-}
-
-.browse-dock-bar span {
-  display: block;
-  height: 100%;
-  border-radius: 999px;
-  background: linear-gradient(90deg, var(--primary), var(--secondary));
-  transition: width 0.25s ease;
-}
-
-.browse-dock-current {
-  display: block;
-  font-size: 0.68rem;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--muted);
-}
-
-.browse-dock-summary {
-  display: flex;
-  flex-direction: column;
-  gap: 0.15rem;
-  font-size: 0.76rem;
-  color: var(--muted);
-}
-
-.browse-dock-summary p {
-  margin: 0;
-}
-
-.browse-dock-hint {
-  margin: 0;
-  font-size: 0.76rem;
-  color: var(--muted);
 }
 
 .browse-dock-actress {
@@ -4803,17 +4638,6 @@ span.actress-badge {
 /* ---------- Narrow windows ---------- */
 
 @media (max-width: 1080px) {
-  .browse-body {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .browse-dock {
-    position: static;
-    flex-direction: row;
-    flex-wrap: wrap;
-  }
-  .browse-dock-section {
-    flex: 1 1 220px;
-  }
   .movie-detail-body {
     grid-template-columns: minmax(0, 1fr);
   }
