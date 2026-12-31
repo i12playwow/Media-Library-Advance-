@@ -173,6 +173,72 @@ describe("DatabaseClient integration", () => {
     }
   });
 
+  it("filters listMovies and countMoviesByMode by video format", async () => {
+    const { dbPath, cleanup } = await createTempDatabase();
+    const client = new DatabaseClient(dbPath);
+    const mediaDir = await fs.mkdtemp(path.join(os.tmpdir(), "mla-plus-format-"));
+
+    const seed = (fileName: string, libraryMode: "normal" | "gentle"): void => {
+      const sourcePath = path.join(mediaDir, fileName);
+      client.upsertMovie({
+        id: client.createMovieId(sourcePath),
+        title: path.basename(sourcePath, path.extname(sourcePath)),
+        year: null,
+        videoId: null,
+        sourcePath,
+        folderPath: mediaDir,
+        libraryMode,
+        resolution: "Unknown",
+        posterUrl: null,
+        posterSource: "none",
+        actresses: [],
+        keywords: [],
+      });
+    };
+
+    try {
+      for (const [fileName, mode] of [
+        ["normal-a.mp4", "normal"],
+        ["normal-b.MP4", "normal"],
+        ["normal-c.mkv", "normal"],
+        ["gentle-a.mp4", "gentle"],
+        ["gentle-b.avi", "gentle"],
+      ] as const) {
+        await fs.writeFile(path.join(mediaDir, fileName), "x");
+        seed(fileName, mode);
+      }
+      client.sweepMissingMovies();
+
+      // No format filter: everything, split by mode.
+      expect(client.countMoviesByMode({ includeGentle: true })).toEqual({ total: 5, normal: 3, gentle: 2 });
+
+      // MP4: case-insensitive on the .mp4 extension, in both list and counts.
+      expect(client.countMoviesByMode({ includeGentle: true, format: "mp4" })).toEqual({ total: 3, normal: 2, gentle: 1 });
+      expect(
+        client.listMovies({ includeGentle: true, format: "mp4" }).map((movie) => movie.title).sort()
+      ).toEqual(["gentle-a", "normal-a", "normal-b"]);
+
+      // Non-MP4: the complement.
+      expect(client.countMoviesByMode({ includeGentle: true, format: "other" })).toEqual({ total: 2, normal: 1, gentle: 1 });
+      expect(
+        client.listMovies({ includeGentle: true, format: "other" }).map((movie) => movie.title).sort()
+      ).toEqual(["gentle-b", "normal-c"]);
+
+      // Gentle locked: the format clause still applies inside the normal scope.
+      expect(client.countMoviesByMode({ includeGentle: false, format: "mp4" })).toEqual({ total: 2, normal: 2, gentle: 0 });
+      expect(client.listMovies({ includeGentle: false, format: "mp4" })).toHaveLength(2);
+
+      // Paging runs after the format clause, so pages stay full of matches.
+      expect(client.listMovies({ includeGentle: true, format: "mp4", limit: 1, offset: 0 })).toHaveLength(1);
+      expect(client.listMovies({ includeGentle: true, format: "mp4", limit: 1, offset: 2 })).toHaveLength(1);
+      expect(client.listMovies({ includeGentle: true, format: "mp4", limit: 1, offset: 3 })).toHaveLength(0);
+    } finally {
+      client.close();
+      await cleanup();
+      await fs.rm(mediaDir, { recursive: true, force: true });
+    }
+  });
+
   it("scan with fileAction: inplace imports video + matched subtitle fully in place", async () => {
     const { dbPath, cleanup } = await createTempDatabase();
     const client = new DatabaseClient(dbPath);

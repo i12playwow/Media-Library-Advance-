@@ -7,6 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
+  isMp4Path,
   SORT_LABEL_KEYS,
   SORT_LABELS,
   SORT_MODES,
@@ -44,5 +45,17 @@ describe("explicit movie sort modes", () => {
     expect(hookSource).toContain("void refreshMovies(deferredSearchRef.current);");
     expect(hookSource).toContain("desktopApi.listMovies(query, PAGE_SIZE, offset, sortModeRef.current, shuffleSeedRef.current, formatFilterRef.current)");
     expect(hookSource).toContain('case "actress-unknown-first"');
+  });
+});
+
+describe("video format helper", () => {
+  it("detects MP4 by extension, case-insensitively", () => {
+    expect(isMp4Path("C:/media/movie.mp4")).toBe(true);
+    expect(isMp4Path("C:/media/MOVIE.MP4")).toBe(true);
+    expect(isMp4Path("C:/media/movie.mkv")).toBe(false);
+    expect(isMp4Path("C:/media/movie.avi")).toBe(false);
+    expect(isMp4Path("C:/media/mp4/movie.mkv")).toBe(false);
+    expect(isMp4Path(null)).toBe(false);
+    expect(isMp4Path(undefined)).toBe(false);
   });
 });
