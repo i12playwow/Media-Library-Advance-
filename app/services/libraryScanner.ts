@@ -88,10 +88,12 @@ type ValidationResult =
       reason: string;
     };
 
+export const MIN_VIDEO_DURATION_SECONDS = 10 * 60;
+
 export const DEFAULT_SCAN_OPTIONS: ScanAutomationOptions = {
   importOnlyCompleteVideos: true,
   importBetterQuality: true,
-  autoResolveDuplicates: false,
+  autoResolveDuplicates: true,
   fileAction: "move-rename",
   scanAllSubfolders: true,
   resolveLongPath: true,
@@ -148,6 +150,7 @@ export async function scanLibraries(
   const errors: string[] = [];
   const subtitleSearchLogs: string[] = [];
   const invalidFiles: ScanRejectedFile[] = [];
+  const importedCandidateFiles = new Set<string>();
   const candidates: ScanCandidate[] = [];
   const discoveredPaths = new Set<string>();
 
@@ -239,10 +242,16 @@ export async function scanLibraries(
     };
   }
 
-  const processingGroups = scanOptions.fileAction === "rename" ? candidates.map(candidate => [candidate]) : buildProcessingGroups(candidates, scanOptions.importBetterQuality);
+  // Grouping for duplicate reporting is independent of "Prefer better quality".
+  // When that option is off, every candidate is still imported, but duplicate
+  // groups are still reported so they can be auto-resolved or reviewed.
+  const groupedCandidates = scanOptions.fileAction === "rename" ? candidates.map(candidate => [candidate]) : buildProcessingGroups(candidates);
+  const processingGroups = scanOptions.importBetterQuality || scanOptions.fileAction === "rename"
+    ? groupedCandidates
+    : candidates.map((candidate) => [candidate]);
 
   // Collect groups that have more than one file (duplicates) for user review
-  const duplicateGroups: DuplicateGroup[] = processingGroups
+  const duplicateGroups: DuplicateGroup[] = groupedCandidates
     .filter((group) => group.length > 1)
     .map((group) => ({
       key: group[0].parsed.videoId
@@ -292,13 +301,21 @@ export async function scanLibraries(
     // The complete-video check already probes dimensions. When that check is
     // turned off, still probe for orientation so the portrait filter works
     // independently of it.
-    if (!scanOptions.importOnlyCompleteVideos && scanOptions.skipPortraitVideos !== false) {
+    if (!scanOptions.importOnlyCompleteVideos) {
       try {
         const probe = await probeVideoFile(candidate.videoFile);
-        if (probe.valid && require("./portraitVideo.cjs").isPortrait(probe.width, probe.height)) {
+        if (probe.valid && scanOptions.skipPortraitVideos !== false && require("./portraitVideo.cjs").isPortrait(probe.width, probe.height)) {
           const reason = `Portrait video (${probe.width}x${probe.height}) — skipped`;
           skipped += 1;
           invalidFiles.push({ path: candidate.videoFile, reason, status: "portrait" });
+          errors.push(`${candidate.mode}:${candidate.videoFile} - ${reason}`);
+          processedFiles += 1;
+          return false;
+        }
+        if (probe.valid && typeof probe.durationSeconds === "number" && probe.durationSeconds < MIN_VIDEO_DURATION_SECONDS) {
+          const reason = `Video is shorter than 10 minutes (${Math.round(probe.durationSeconds || 0)}s) — skipped`;
+          skipped += 1;
+          invalidFiles.push({ path: candidate.videoFile, reason, status: "short" });
           errors.push(`${candidate.mode}:${candidate.videoFile} - ${reason}`);
           processedFiles += 1;
           return false;
@@ -505,6 +522,7 @@ export async function scanLibraries(
 
         const wasImported = await processCandidate(candidate);
         if (wasImported) {
+          importedCandidateFiles.add(candidate.videoFile);
           importedFromGroup = scanOptions.importBetterQuality;
         }
       }
@@ -517,6 +535,23 @@ export async function scanLibraries(
       () => processGroupsWorker()
     )
   );
+
+  // The best candidate can fail validation (short, portrait, corrupt) and a
+  // lower-ranked copy can be imported instead. Keep the copy that was actually
+  // imported selected so auto-resolve never deletes it.
+  for (let index = duplicateGroups.length - 1; index >= 0; index -= 1) {
+    const group = duplicateGroups[index];
+    const keepIndex = group.files.findIndex((file) => importedCandidateFiles.has(file.path));
+    if (keepIndex === -1) {
+      duplicateGroups.splice(index, 1);
+      continue;
+    }
+    if (keepIndex > 0) {
+      const [keep] = group.files.splice(keepIndex, 1);
+      group.files.unshift(keep);
+    }
+    group.files = group.files.map((file, position) => ({ ...file, autoSelected: position === 0 }));
+  }
 
   const wasCancelled = Boolean(cancelToken?.cancelled);
 
@@ -1026,13 +1061,8 @@ function expandLanguageLabel(preferredLanguage: SubtitleLanguagePreference): str
 }
 
 function buildProcessingGroups(
-  candidates: ScanCandidate[],
-  preferBetterQuality: boolean
+  candidates: ScanCandidate[]
 ): ScanCandidate[][] {
-  if (!preferBetterQuality) {
-    return candidates.map((candidate) => [candidate]);
-  }
-
   const groupedCandidates = new Map<string, ScanCandidate[]>();
 
   for (const candidate of candidates) {
@@ -1100,7 +1130,10 @@ function normalizeForKey(value: string): string {
 }
 
 async function validateCandidateBeforeImport(filePath: string, skipPortrait = false): Promise<ValidationResult> {
- return require("./videoImport.cjs").validateCompleteVideo(filePath, { skipPortrait });
+ return require("./videoImport.cjs").validateCompleteVideo(filePath, {
+   skipPortrait,
+   minDurationSeconds: MIN_VIDEO_DURATION_SECONDS
+ });
 }
 
 async function ensureFileIsStable(filePath: string): Promise<ValidationResult> {

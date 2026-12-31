@@ -28,7 +28,7 @@ const defaultOrganizationDraft: OrganizationSettings = {
 export const defaultScanOptions: ScanAutomationOptions = {
   importOnlyCompleteVideos: true,
   importBetterQuality: true,
-  autoResolveDuplicates: false,
+  autoResolveDuplicates: true,
   fileAction: "move-rename",
   scanAllSubfolders: true,
   resolveLongPath: true,

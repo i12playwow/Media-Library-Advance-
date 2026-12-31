@@ -8,6 +8,13 @@ const run = promisify(execFile);
 const SKIP = new Set(['$recycle.bin', 'system volume information', 'windows', 'program files', 'program files (x86)', 'programdata', 'recovery', 'config.msi', 'appdata', 'node_modules', '.git', '.codex', '.agents', '.cache', '.npm', '.nuget', '.venv', '__pycache__', 'site-packages', 'diagnostics', 'test-results', '.pytest_cache', '$windows.~bt', '$windows.~ws']);
 const VIDEO = new Set(['.mp4', '.mkv', '.avi', '.mov', '.wmv', '.m4v', '.webm']);
 const SUBTITLE = new Set(['.srt', '.vtt', '.ass', '.ssa']);
+const MIN_VIDEO_DURATION_SECONDS = 10 * 60;
+const PLACEHOLDER_DUPLICATE_NAMES = /^(?:dvd-?id(?: unknown actress)?|unknown actress|warmup page(?: \d+)?|sample(?: movie)?|preview|test-?video|video)$/;
+function stemVideoCode(stem) {
+  try { const id = require('../shared/videoId').extractVideoId(stem); if (id) return id.toUpperCase(); } catch { /* fall through */ }
+  const match = stem.match(/(?:^|[^a-z0-9])(\d{0,4}[a-z]{2,10})[-_ ](\d{2,7})(?=$|[^a-z0-9])/i);
+  return match ? `${match[1]}-${match[2]}`.toUpperCase() : null;
+}
 async function connectedDrives({ cancelToken } = {}) {
   if (process.platform !== 'win32') return ['/'];
   const abort = new AbortController();
@@ -31,7 +38,7 @@ function within(file, directory) {
   const relative = path.relative(directory, file);
   return relative === '' || (!relative.startsWith('..' + path.sep) && relative !== '..' && !path.isAbsolute(relative));
 }
-async function scanWholeSystem(database, { roots, resolveLongPath = true, autoDownloadSubtitleFromSubtitleCat = false, preferredSubtitleLanguage = "en", validateComplete = true, skipPortraitVideos = true, autoConvertToMp4 = false, javOnly = true, autoResolveDuplicates = false, mode = 'normal', cancelToken = { cancelled: false }, onProgress, excludedPaths = [], directoryTimeoutMs = 12000, heartbeatMs = 500, readDirectory = (directory) => fs.readdir(directory, { withFileTypes: true }), validateCompleteFile = (file, options) => require("./videoImport.cjs").validateCompleteVideo(file, options), probeFile = (file) => require("./ffmpegService").probeVideoFile(file) } = {}) {
+async function scanWholeSystem(database, { roots, resolveLongPath = true, autoDownloadSubtitleFromSubtitleCat = false, preferredSubtitleLanguage = "en", validateComplete = true, skipPortraitVideos = true, minDurationSeconds = MIN_VIDEO_DURATION_SECONDS, autoConvertToMp4 = false, javOnly = true, autoResolveDuplicates = false, mode = 'normal', cancelToken = { cancelled: false }, onProgress, excludedPaths = [], directoryTimeoutMs = 12000, heartbeatMs = 500, readDirectory = (directory) => fs.readdir(directory, { withFileTypes: true }), validateCompleteFile = (file, options) => require("./videoImport.cjs").validateCompleteVideo(file, options), probeFile = (file) => require("./ffmpegService").probeVideoFile(file) } = {}) {
   if (!['normal', 'gentle'].includes(mode)) throw new Error('Choose Normal or Gentle mode.');
   const scanRoots = [...new Set((roots || await connectedDrives()).map(root => path.resolve(root)))];
   if (!scanRoots.length && !cancelToken.cancelled) throw new Error('No accessible drives were found. Connect a drive and try again.');
@@ -41,10 +48,28 @@ async function scanWholeSystem(database, { roots, resolveLongPath = true, autoDo
   const invalidFiles = [], subtitleSearchLogs = [];
   const downloadMissingSubtitle = autoDownloadSubtitleFromSubtitleCat ? require("./scanSubtitleDownload.cjs").createScanSubtitleDownloader(database, { language: preferredSubtitleLanguage, resolveLongPath, cancelToken }) : null;
   async function downloadCaptions(id, file) { if (downloadMissingSubtitle && !cancelToken.cancelled) { report("processing", null, file, true); const result = await downloadMissingSubtitle(id, mode); if (subtitleSearchLogs.length < 500) subtitleSearchLogs.push(file + ": " + result); } }
-  const errors = [], seen = new Set(), preferred = new Map();
-  let duplicatesResolved = 0, skippedUnrecognized = 0;
+  const errors = [], seen = new Set(), duplicateCandidates = new Map();
+  let skippedUnrecognized = 0;
   function duplicateKey(file) { return path.basename(file, path.extname(file)).toLowerCase().replace(/\(\s*\d+\s*\)/g, " ").replace(/\b(2160|1080|720|480)p\b|\b4k\b/g, " ").replace(/[._]+/g, " ").replace(/\s+/g, " ").trim(); }
   function quality(file) { return Number(file.match(/\b(2160|1080|720|480)p\b/i)?.[1] || (/\b4k\b/i.test(file) ? 2160 : 0)); }
+  function resolutionLabel(file) { return path.basename(file).match(/\b(2160|1080|720|480)p\b/i)?.[0].toUpperCase() || (/\b4k\b/i.test(file) ? '2160P' : 'Unknown'); }
+  function duplicateIdentity(file) {
+    const stem = path.basename(file, path.extname(file));
+    const code = stemVideoCode(stem);
+    if (code) return 'code:' + code;
+    const name = duplicateKey(file);
+    if (!name || PLACEHOLDER_DUPLICATE_NAMES.test(name)) return null;
+    if (/^\d+$/.test(name)) return 'num:' + path.dirname(file).toLowerCase() + ':' + name;
+    return 'name:' + name;
+  }
+  function addDuplicateCandidate(file) {
+    const key = duplicateIdentity(file);
+    if (!key) return;
+    const list = duplicateCandidates.get(key) ?? [];
+    if (list.some(entry => entry.path.toLowerCase() === file.toLowerCase())) return;
+    list.push({ path: file, quality: quality(file), resolution: resolutionLabel(file), size: 0 });
+    duplicateCandidates.set(key, list);
+  }
   const scannedRoots = { normal: mode === 'normal' ? scanRoots : [], gentle: mode === 'gentle' ? scanRoots : [] };
   function report(stage, root, file, force = false) {
     if (!force && Date.now() - lastProgress < 250) return;
@@ -94,15 +119,7 @@ async function scanWholeSystem(database, { roots, resolveLongPath = true, autoDo
           if ((priorMovie && priorMovie.libraryMode !== mode) || await importHistory.shouldSkip(file)) {
             skippedAlreadyScanned++;
             const existing = database.getMovie?.(existingId);
-            if (autoResolveDuplicates && existing?.libraryMode === mode) {
-              const key = duplicateKey(file), previous = preferred.get(key);
-              if (!previous) preferred.set(key, { id: existingId, file, existing: true });
-              else if (previous.id !== existingId) {
-                if (quality(file) > quality(previous.file)) { database.deleteMovie(previous.id); if (!previous.existing) imported--; preferred.set(key, { id: existingId, file, existing: true }); }
-                else database.deleteMovie(existingId);
-                duplicatesResolved++;
-              }
-            }
+            if (existing?.libraryMode === mode) addDuplicateCandidate(existing.sourcePath || file);
             await downloadCaptions(existingId || importHistory.movieIdFor(file), file);
             skipped++; report('processing', root, file);
             if (discovered % 32 === 0) await new Promise(resolve => setImmediate(resolve));
@@ -113,17 +130,24 @@ async function scanWholeSystem(database, { roots, resolveLongPath = true, autoDo
             // validateCompleteVideo probes dimensions anyway, so the portrait
             // filter rides along here for free. Unknown dimensions are never
             // portrait, so a failed probe cannot drop a landscape video.
-            const result = await validateCompleteFile(file, { cancelToken, skipPortrait: skipPortraitVideos });
+            const result = await validateCompleteFile(file, { cancelToken, skipPortrait: skipPortraitVideos, minDurationSeconds });
             if (!result.ok) { skipped++; invalidFiles.push({ path: file, reason: result.reason, status: result.status }); continue; }
-          } else if (skipPortraitVideos) {
-            // Validation is off, so nothing has probed this file yet. Probe just
-            // for orientation and skip before it reaches the database.
+          } else if (skipPortraitVideos || minDurationSeconds > 0) {
+            // Validation is off, so nothing has probed this file yet. Probe for
+            // orientation and minimum length before it reaches the database.
             try {
               const probe = await probeFile(file);
-              if (probe.valid && require("./portraitVideo.cjs").isPortrait(probe.width, probe.height)) {
-                skipped++;
-                invalidFiles.push({ path: file, reason: `Portrait video (${probe.width}x${probe.height}) — skipped`, status: "portrait" });
-                continue;
+              if (probe.valid) {
+                if (skipPortraitVideos && require("./portraitVideo.cjs").isPortrait(probe.width, probe.height)) {
+                  skipped++;
+                  invalidFiles.push({ path: file, reason: `Portrait video (${probe.width}x${probe.height}) — skipped`, status: "portrait" });
+                  continue;
+                }
+                if (minDurationSeconds > 0 && typeof probe.durationSeconds === 'number' && probe.durationSeconds < minDurationSeconds) {
+                  skipped++;
+                  invalidFiles.push({ path: file, reason: `Video is shorter than ${Math.round(minDurationSeconds / 60)} minutes (${Math.round(probe.durationSeconds || 0)}s) — skipped`, status: "short" });
+                  continue;
+                }
               }
             } catch { /* an unreadable probe must never reject a video */ }
           }
@@ -167,9 +191,6 @@ async function scanWholeSystem(database, { roots, resolveLongPath = true, autoDo
           let videoId = null;
           try { videoId = require('../shared/videoId').extractVideoId(stem); } catch { videoId = stem.match(/[a-z]{2,8}-\d{2,7}/i)?.[0].toUpperCase() || null; }
           const id = existingId && importFile === file ? existingId : database.createMovieId(importFile);
-          const key = duplicateKey(file);
-          const previous = autoResolveDuplicates ? preferred.get(key) : null;
-          if (previous && quality(file) <= quality(previous.file)) { duplicatesResolved++; skipped++; continue; }
           database.upsertMovie({ id, title: priorMovie?.title || title, year: priorMovie?.year ?? (year ? Number(year[1]) : null), videoId: priorMovie?.videoId || videoId, sourcePath: importFile, folderPath: directory, libraryMode: priorMovie?.libraryMode || mode, resolution: priorMovie?.resolution || resolution, posterUrl: priorMovie?.posterUrl || null, posterSource: priorMovie?.posterSource || "none", actresses: priorMovie?.actresses || [], keywords: priorMovie?.keywords || [] });
           for (const subtitle of localSubtitles) {
             const subStem = path.basename(subtitle.name, path.extname(subtitle.name)).toLowerCase();
@@ -178,10 +199,7 @@ async function scanWholeSystem(database, { roots, resolveLongPath = true, autoDo
             const language = subtitle.name.match(/\.([a-z]{2}(?:-[a-z]{2,4})?)\.(srt|vtt|ass|ssa)$/i)?.[1].toLowerCase() || 'und';
             database.upsertSubtitle(id, path.join(directory, subtitle.name), language);
           }
-          if (autoResolveDuplicates) {
-            if (previous) { database.deleteMovie(previous.id); duplicatesResolved++; if (!previous.existing) imported--; }
-            preferred.set(key, { id, file, existing: false });
-          }
+          addDuplicateCandidate(importFile);
           imported++;
           await importHistory.record(importFile, id);
           if (importFile !== file) await importHistory.record(file, id, importFile);
@@ -197,7 +215,21 @@ async function scanWholeSystem(database, { roots, resolveLongPath = true, autoDo
   try { await Promise.all(Array.from({ length: Math.min(3, scanRoots.length) }, () => worker())); }
   finally { clearInterval(heartbeat); }
   importHistory.flush();
+  const duplicateGroups = [];
+  for (const [key, entries] of duplicateCandidates) {
+    if (entries.length < 2) continue;
+    for (const entry of entries) {
+      try { entry.size = (await fs.stat(entry.path)).size; } catch { entry.size = 0; }
+    }
+    entries.sort((a, b) => b.quality - a.quality || b.size - a.size || a.path.localeCompare(b.path));
+    duplicateGroups.push({
+      key,
+      videoId: key.startsWith('code:') ? key.slice(5) : null,
+      title: path.basename(entries[0].path, path.extname(entries[0].path)),
+      files: entries.map((entry, index) => ({ path: entry.path, resolution: entry.resolution, fileSize: entry.size, autoSelected: index === 0 }))
+    });
+  }
   report(cancelToken.cancelled ? 'cancelled' : 'completed', null, null, true);
-  return { discovered, imported, skipped, skippedAlreadyScanned, skippedUnrecognized, duplicatesResolved, errors, subtitleSearchLogs, invalidFiles, duplicateGroups: [], scannedRoots, cancelled: Boolean(cancelToken.cancelled) };
+  return { discovered, imported, skipped, skippedAlreadyScanned, skippedUnrecognized, duplicatesResolved: 0, errors, subtitleSearchLogs, invalidFiles, duplicateGroups, scannedRoots, cancelled: Boolean(cancelToken.cancelled) };
 }
 module.exports = { connectedDrives, scanWholeSystem, within, shouldSkipDirectory: name => SKIP.has(name.toLowerCase()) };

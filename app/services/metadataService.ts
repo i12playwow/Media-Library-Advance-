@@ -124,13 +124,30 @@ export async function enrichMoviePoster(
     return movieWithResolvedId.posterUrl;
   }
 
-  let resolvedPosterUrl = movieWithResolvedId.posterUrl;
+  // A "local" poster points at a sidecar JPEG next to the video. If that file
+  // vanished (move, cleanup, failed capture), treat the poster as missing so
+  // it is captured again instead of serving a dead mla-media URL.
+  let localPosterMissing = false;
+  if (
+    movieWithResolvedId.posterSource === "local" &&
+    movieWithResolvedId.posterUrl?.startsWith("mla-media:")
+  ) {
+    try {
+      await fs.access(buildLocalPosterPath(movieWithResolvedId));
+    } catch {
+      localPosterMissing = true;
+    }
+  }
 
-  if (!resolvedPosterUrl || movieWithResolvedId.posterSource === "none") {
+  let resolvedPosterUrl = localPosterMissing ? null : movieWithResolvedId.posterUrl;
+
+  if (!resolvedPosterUrl || movieWithResolvedId.posterSource === "none" || localPosterMissing) {
     const localPosterUrl = await extractLocalPoster(movieWithResolvedId, options);
     if (localPosterUrl) {
       database.updateMoviePoster(movieId, localPosterUrl, "local");
       resolvedPosterUrl = localPosterUrl;
+    } else if (localPosterMissing) {
+      database.updateMoviePoster(movieId, null, "none");
     }
   }
   const webMetadata = await fetchPosterUrlForMovie(movieWithResolvedId, settings, {
@@ -350,7 +367,7 @@ async function resolveCaptureOffset(sourcePath: string): Promise<number> {
   return Math.max(12, Math.min(probe.durationSeconds * 0.18, 180));
 }
 
-function buildLocalPosterPath(
+export function buildLocalPosterPath(
   movie: Pick<MovieRecord, "sourcePath" | "folderPath">
 ): string {
   const directory = movie.folderPath || path.dirname(movie.sourcePath);

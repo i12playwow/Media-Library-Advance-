@@ -485,7 +485,7 @@ export interface AppShellState {
 export interface ScanRejectedFile {
   path: string;
   reason: string;
-  status: "incomplete" | "corrupt" | "invalid" | "portrait";
+  status: "incomplete" | "corrupt" | "invalid" | "portrait" | "short";
 }
 
 export interface DuplicateFile {

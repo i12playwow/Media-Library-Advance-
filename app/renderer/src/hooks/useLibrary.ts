@@ -88,6 +88,9 @@ export function useLibrary({
   gridColumnsRef.current = gridColumns;
   const isScanningRef = useRef(isScanning);
   isScanningRef.current = isScanning;
+  const gentleUnlockedRef = useRef(gentleUnlocked);
+  gentleUnlockedRef.current = gentleUnlocked;
+  const wasScanningRef = useRef(isScanning);
   const posterWarmupRef = useRef<Set<string>>(new Set());
   const deferredSearchRef = useRef(deferredSearch);
   deferredSearchRef.current = deferredSearch;
@@ -295,7 +298,10 @@ export function useLibrary({
   function warmupMissingPosters(nextMovies: MovieRecord[]): void {
     if (!desktopApi || isScanningRef.current) return;
     const missingPosterIds = nextMovies
-      .filter((movie) => !movie.posterUrl && !posterWarmupRef.current.has(movie.id))
+      .filter((movie) =>
+        !movie.posterUrl &&
+        (gentleUnlockedRef.current || movie.libraryMode !== "gentle") &&
+        !posterWarmupRef.current.has(movie.id))
       .map((movie) => movie.id);
 
     if (missingPosterIds.length === 0) return;
@@ -310,9 +316,26 @@ export function useLibrary({
         if (summary.updated > 0) {
           await refreshPostersOnly();
         }
+        // Let movies that did not get a poster (locked Gentle mode, temporary
+        // failure) retry on the next refresh instead of staying blank forever.
+        for (const movieId of missingPosterIds) {
+          const movie = moviesRef.current.find((item) => item.id === movieId);
+          if (!movie?.posterUrl) posterWarmupRef.current.delete(movieId);
+        }
       })
-      .catch(() => undefined);
+      .catch(() => {
+        for (const movieId of missingPosterIds) posterWarmupRef.current.delete(movieId);
+      });
   }
+
+  // Poster warm-up is skipped while a scan runs; run it once the scan ends.
+  useEffect(() => {
+    if (wasScanningRef.current && !isScanning) {
+      warmupMissingPosters(moviesRef.current);
+    }
+    wasScanningRef.current = isScanning;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isScanning]);
 
   async function refreshMovies(query?: string, append = false): Promise<void> {
     if (!desktopApi) return;
@@ -371,16 +394,14 @@ export function useLibrary({
       sortModeRef.current,
       shuffleSeedRef.current
     );
-    startTransition(() => {
-      setMovies((current) => {
-        const posterMap = new Map(nextMovies.map((m) => [m.id, m.posterUrl]));
-        return current.map((movie) =>
-          posterMap.has(movie.id)
-            ? { ...movie, posterUrl: posterMap.get(movie.id) ?? null }
-            : movie
-        );
-      });
-    });
+    const posterMap = new Map(nextMovies.map((m) => [m.id, m.posterUrl]));
+    const updated = moviesRef.current.map((movie) =>
+      posterMap.has(movie.id)
+        ? { ...movie, posterUrl: posterMap.get(movie.id) ?? null }
+        : movie
+    );
+    moviesRef.current = updated;
+    startTransition(() => setMovies(updated));
   }
 
   function changeGridColumns(cols: number): void {

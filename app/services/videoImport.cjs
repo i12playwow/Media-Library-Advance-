@@ -16,7 +16,7 @@ function run(binary, args, { timeout = 20000, cancelToken } = {}) {
     child.once('close', code => done(code === 0 && !failure ? null : new Error(failure || stderr || 'Video processing failed')));
   });
 }
-async function validateCompleteVideo(file, { cancelToken, stabilityMs = 1000, allowTemporary = false, skipPortrait = false } = {}) {
+async function validateCompleteVideo(file, { cancelToken, stabilityMs = 1000, allowTemporary = false, skipPortrait = false, minDurationSeconds = 0 } = {}) {
   try {
     if (!allowTemporary && /\.(?:part|partial|tmp|crdownload|download|!qb)(?:\.|$)|\.mla-converting-/i.test(file)) throw Error('Temporary or incomplete download filename');
     for (const marker of [file+'.aria2',file+'.part',file+'.crdownload',file+'.!qB']) {
@@ -36,6 +36,11 @@ async function validateCompleteVideo(file, { cancelToken, stabilityMs = 1000, al
     // silently drop a landscape video.
     if (skipPortrait && require('./portraitVideo.cjs').isPortrait(probe.width, probe.height)) {
       return { ok: false, status: 'portrait', reason: `Portrait video (${probe.width}x${probe.height}) — skipped` };
+    }
+    if (minDurationSeconds > 0 && probe.durationSeconds < minDurationSeconds) {
+      const minutes = Math.round(minDurationSeconds / 60);
+      const seconds = Math.round(probe.durationSeconds || 0);
+      return { ok: false, status: 'short', reason: `Video is shorter than ${minutes} minutes (${seconds}s) — skipped` };
     }
     // One short decode confirms the container can actually be read. The old
     // start-and-end pass decoded every import twice and dominated scan time.

@@ -16,7 +16,7 @@ import { DEFAULT_SCAN_OPTIONS, scanLibraries, createCancelToken, registerLocalFi
 import { extractSubtitleLanguage } from "../services/libraryScanner";
 import { readGuardsChainState, readGuardsChainSegments } from "../services/guardsChain";
 import { SUBTITLE_EXTENSIONS, VIDEO_EXTENSIONS } from "../shared/contracts";
-import { enrichMoviePoster } from "../services/metadataService";
+import { buildLocalPosterPath, enrichMoviePoster } from "../services/metadataService";
 import { extractVideoIdFromPath } from "../shared/videoId";
 import { isOrganizationSentinel } from "../shared/organizationTemplates";
 import { fetchSubtitleCatResults } from "../services/subtitleCat";
@@ -945,6 +945,16 @@ function repairMovieVideoIds(): number {
   return repaired;
 }
 
+function hasUsablePoster(movie: { posterUrl: string | null; posterSource: string; sourcePath: string; folderPath: string }): boolean {
+  if (!movie.posterUrl) return false;
+  if (movie.posterSource !== "local") return true;
+  try {
+    return existsSync(buildLocalPosterPath({ sourcePath: movie.sourcePath, folderPath: movie.folderPath }));
+  } catch {
+    return true;
+  }
+}
+
 async function backfillMoviePosters(
   movieIds: string[],
   options?: {
@@ -979,7 +989,7 @@ async function backfillMoviePosters(
       continue;
     }
 
-    if (movie.posterUrl && !forceRefresh) {
+    if (movie.posterUrl && !forceRefresh && hasUsablePoster(movie)) {
       summary.skipped += 1;
       continue;
     }
@@ -1329,7 +1339,7 @@ const linkActressMovies = require("../services/actressMovies.cjs").createActress
     });
     guardedHandle("movies:summary", (event) => { if (event.sender !== mainWindow?.webContents) throw new Error("Unavailable outside the main app."); return require("../services/librarySummary.cjs").librarySummary(database, gentleUnlocked); });
     guardedHandle("movies:list", async (_event, args?: { query?: string; mode?: LibraryMode; limit?: number; offset?: number; sortMode?: SortMode; shuffleSeed?: number }) => {
-    return database.listMovies({
+    const movies = database.listMovies({
       includeGentle: gentleUnlocked,
             mode: args?.mode === "gentle" ? "gentle" : args?.mode === "normal" ? "normal" : undefined,
       query: args?.query ?? "",
@@ -1338,6 +1348,11 @@ const linkActressMovies = require("../services/actressMovies.cjs").createActress
       offset: args?.offset ?? 0,
       sortMode: args?.sortMode
     });
+    return movies.map((movie) =>
+      movie.posterUrl && !hasUsablePoster(movie)
+        ? { ...movie, posterUrl: null, posterSource: "none" as const }
+        : movie
+    );
   });
 
   guardedHandle("movies:count", async (_event, args?: { query?: string; mode?: LibraryMode }) => {
@@ -1360,7 +1375,12 @@ const linkActressMovies = require("../services/actressMovies.cjs").createActress
     return require("../services/modeSelection.cjs").selectModeIds(database, mode, gentleUnlocked);
   });
   guardedHandle("movies:listAll", async () => {
-    return database.listMovies({ includeGentle: gentleUnlocked, query: "", limit: 99999, offset: 0 });
+    const movies = database.listMovies({ includeGentle: gentleUnlocked, query: "", limit: 99999, offset: 0 });
+    return movies.map((movie) =>
+      movie.posterUrl && !hasUsablePoster(movie)
+        ? { ...movie, posterUrl: null, posterSource: "none" as const }
+        : movie
+    );
   });
 
   // ── Backup all movies ──────────────────────────────────────────────────────
@@ -1492,7 +1512,7 @@ const linkActressMovies = require("../services/actressMovies.cjs").createActress
         limit: Number.MAX_SAFE_INTEGER,
         offset: 0
       })
-      .filter((movie) => !movie.posterUrl)
+      .filter((movie) => !hasUsablePoster(movie))
       .map((movie) => movie.id);
 
     return backfillMoviePosters(movieIds);
@@ -2178,6 +2198,15 @@ app.whenReady().then(() => {
     // or removed after the movie was imported). Without this, the player
     // silently 403s on every one of those files.
     if (database.findMovieIdBySourcePath(resolved)) return true;
+    // Local poster sidecars live next to their catalogued video file, which
+    // may sit outside the configured library roots (e.g. whole-system scan).
+    if (resolved.toLowerCase().endsWith(".poster.jpg")) {
+      const stem = resolved.slice(0, -".poster.jpg".length);
+      if (VIDEO_EXTENSIONS.some((extension) =>
+        database.findMovieIdBySourcePath(stem + extension) ||
+        database.findMovieIdBySourcePath(stem + extension.toUpperCase())
+      )) return true;
+    }
     const roots = [
       ...database.getRoots().normal,
       ...database.getRoots().gentle,

@@ -89,7 +89,6 @@ export function ScanOptionsDialog({
               <input checked={scanSourceMode === "system"} type="radio" name="scan-source" onChange={() => {
                 onChangeScanSource("system");
                 onChangeScanOption("fileAction", "inplace");
-                onChangeScanOption("autoResolveDuplicates", false);
                 onChangeScanOption("autoConvertToMp4", false);
                 onChangeScanOption("autoDownloadSubtitleFromSubtitleCat", false);
                 onChangeScanOption("importOnlyCompleteVideos", true);
@@ -238,7 +237,7 @@ export function ScanOptionsDialog({
                 onChange={(e) => onChangeScanOption("autoResolveDuplicates", e.target.checked)}
                 type="checkbox"
               />
-              <span>{text(systemScan ? "Auto-resolve duplicate videos — keep highest resolution in library; keep all files on disk" : "Auto-resolve duplicates and keep the best file (deletes lower-quality duplicates)")}</span>
+              <span>{text("Auto-resolve duplicates and keep the best file (deletes lower-quality duplicates)")}</span>
             </label>
             <label className="toggle-field">
               <input

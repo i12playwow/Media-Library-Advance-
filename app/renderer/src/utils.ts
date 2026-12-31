@@ -91,6 +91,8 @@ export function getRejectedStatusLabel(status: ScanRejectedFile["status"]): stri
   switch (status) {
     case "incomplete": return "Unfinished";
     case "corrupt": return "Corrupt";
+    case "short": return "Too short";
+    case "portrait": return "Portrait";
     default: return "Invalid";
   }
 }
